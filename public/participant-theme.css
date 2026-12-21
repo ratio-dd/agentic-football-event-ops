@@ -231,3 +231,10 @@
 .wb-topbar .participant-brand.wb-brand { display: inline-flex; flex-direction: row; align-items: center; gap: 9px; width: auto; padding: 0; border: 0; background: none; box-shadow: none; }
 .wb-topbar .participant-brand.wb-brand .wb-mark { display: inline-flex; flex-direction: row; align-items: flex-end; width: auto; height: 18px; border: 0; border-radius: 0; background: none; }
 .wb-topbar .participant-brand.wb-brand strong { color: #fff; }
+
+.wb-resource-block + .wb-resource-block { margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--wb-line); }
+.wb-identity .ticket-frame { display: none; }
+.wb-identity .ticket-frame-shape,
+.participant-id-ticket .ticket-frame-shape { fill: #ffffff; }
+.participant-code-card .code-ticket-head { background-color: #0b4534; color: #fff; }
+.participant-code-card .code-ticket-head span { color: #fff; }
