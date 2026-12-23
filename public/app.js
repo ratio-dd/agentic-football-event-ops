@@ -1,154 +1,105 @@
-import { renderParticipant } from "./participant.js";
-import { renderStaff } from "./admin.js";
-import { renderAdmin } from "./admin-panel.js";
-
-const CLIENT_KEY = "afc-event-ops-client";
-const STAFF_KEY = "afc-event-ops-staff";
-const ADMIN_KEY = "afc-event-ops-admin";
-const localAcceptanceClient = ["localhost", "127.0.0.1"].includes(location.hostname)
-  ? new URLSearchParams(location.search).get("acceptanceClient") || ""
-  : "";
-const app = document.querySelector("#app");
-const context = {
-  clientId: localAcceptanceClient || localStorage.getItem(CLIENT_KEY) || crypto.randomUUID(),
-  staffSession: sessionStorage.getItem(STAFF_KEY) || "",
-  adminSession: sessionStorage.getItem(ADMIN_KEY) || "",
-  state: null,
-  error: "",
-  // Polling keeps the on-site view current. Keep any unfinished input local so
-  // a background refresh never sends a staff member or participant back to a
-  // form's default option.
-  formDraft: new Map(),
-  feedbackOpen: false,
-  staffUi: { tab: "overview", groupQuery: "", searchResults: [], selectedMemberIds: [], auditFilter: "all" },
-  adminUi: { section: "activity", groupDraft: null, groupDraftTournamentId: "", groupSelectedTeamId: "", groupDragTeamId: "", groupBoardError: "" },
-};
-localStorage.setItem(CLIENT_KEY, context.clientId);
-
-function draftKey(field) {
-  const form = field.closest("form");
-  const scope = form?.dataset.draftScope || form?.id || "surface";
-  const identity = field.name || field.id || (field.dataset.member ? `member:${field.value}` : "");
-  const instance = field instanceof HTMLInputElement && ["checkbox", "radio"].includes(field.type) ? `|${field.value}` : "";
-  return identity ? `${location.pathname}|${scope}|${identity}${instance}` : "";
+import { $, api, message, resourceCards, installCopy, loadConfig } from './shared.js';
+installCopy();
+let challenge = null, resendAt = 0, timer = null, busy = false, epoch = 0, authMode = null;
+function setBusy(value) {
+  busy = value;
+  for (const id of ['#send-otp', '#verify-otp', '#change-email']) $(id).disabled = value;
+  tick();
 }
-function saveDraft(event) {
-  const field = event.target;
-  if (!(field instanceof HTMLInputElement || field instanceof HTMLSelectElement || field instanceof HTMLTextAreaElement) || field.type === "file") return;
-  const key = draftKey(field); if (!key) return;
-  context.formDraft.set(key, field instanceof HTMLInputElement && ["checkbox", "radio"].includes(field.type) ? { checked: field.checked } : { value: field.value });
+function tick() {
+  const seconds = Math.max(0, Math.ceil((resendAt - Date.now()) / 1000));
+  $('#resend-otp').disabled = busy || seconds > 0;
+  $('#resend-otp').textContent = seconds ? `${seconds} 秒后可重新发送` : '重新发送';
 }
-function restoreDrafts(root) {
-  root.querySelectorAll("input, select, textarea").forEach((field) => {
-    const draft = context.formDraft.get(draftKey(field)); if (!draft) return;
-    if ("checked" in draft && field instanceof HTMLInputElement) field.checked = draft.checked;
-    else if ("value" in draft) field.value = draft.value;
-  });
+function login(text = '') {
+  epoch++;
+  $('#participant-panel').hidden = true; $('#auth-panel').hidden = false;
+  $('#email-form').hidden = false; $('#verify-panel').hidden = true;
+  $('#resources').replaceChildren(); $('#participant-email').textContent = '';
+  $('#otp').value = ''; challenge = null; clearInterval(timer); setBusy(false);
+  message($('#auth-message'), text, Boolean(text));
 }
-function captureInputFocus() {
-  const field = document.activeElement;
-  if (!(field instanceof HTMLInputElement || field instanceof HTMLSelectElement || field instanceof HTMLTextAreaElement)) return null;
-  const key = draftKey(field); if (!key) return null;
-  return { key, start: field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement ? field.selectionStart : null, end: field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement ? field.selectionEnd : null };
+function showIdentity(view) {
+  $('#auth-panel').hidden = true; $('#participant-panel').hidden = false;
+  $('#participant-email').textContent = view.participant.email;
+  clearInterval(timer);
 }
-function restoreInputFocus(root, focus) {
-  if (!focus) return;
-  const field = [...root.querySelectorAll("input, select, textarea")].find((candidate) => draftKey(candidate) === focus.key);
-  if (!field) return;
-  field.focus({ preventScroll: true });
-  if ((field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) && typeof focus.start === "number" && typeof focus.end === "number") field.setSelectionRange(focus.start, focus.end);
+function resourceState(text, label) {
+  $('#resources').replaceChildren();
+  const panel = document.createElement('div'); panel.className = 'empty';
+  const p = document.createElement('p'); p.textContent = text; panel.append(p);
+  if (label) { const button = document.createElement('button'); button.className = 'button quiet'; button.textContent = label; button.type = 'button'; button.onclick = acquire; panel.append(button); }
+  $('#resources').append(panel);
 }
-app.addEventListener("input", saveDraft);
-app.addEventListener("change", saveDraft);
-
-async function request(path, { method = "GET", body, staff = false } = {}) {
-  const headers = { "x-client-id": context.clientId };
-  if (body !== undefined) headers["content-type"] = "application/json";
-  if (staff && context.staffSession) headers["x-staff-session"] = context.staffSession;
-  if (context.adminSession) headers["x-admin-session"] = context.adminSession;
-  const response = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) { const error = new Error(data.error || "操作未完成，请重试"); error.status = response.status; throw error; }
-  return data;
-}
-
-const api = {
-  request,
-  register: (payload) => request("/api/participants", { method: "POST", body: payload }),
-  rebind: (payload) => request("/api/participants/rebind", { method: "POST", body: payload }),
-  createSelfTeam: () => request("/api/teams/self", { method: "POST", body: {} }),
-  joinSelfTeam: (teamNumber) => request("/api/teams/self/join", { method: "POST", body: { teamNumber } }),
-  submitFeedback: (note) => request("/api/feedback", { method: "POST", body: { note, page: location.pathname }, staff: Boolean(context.staffSession) }),
-  staffLogin: (payload) => request("/api/ops/session", { method: "POST", body: payload }),
-  adminLogin: (adminPin) => request("/api/admin/session", { method: "POST", body: { adminPin }, staff: true }),
-  searchParticipants: (query) => request(`/api/ops/participants?q=${encodeURIComponent(query)}`, { staff: true }),
-  createTeam: (memberIds) => request("/api/ops/teams", { method: "POST", body: { memberIds }, staff: true }),
-  dispatchPeople: (participantIds, targetTeamId, dissolutionActions = {}) => request("/api/ops/assignments", { method: "POST", body: { participantIds, targetTeamId, dissolutionActions }, staff: true }),
-  updateTeam: (teamId, memberIds) => request(`/api/ops/teams/${teamId}/members`, { method: "PUT", body: { memberIds }, staff: true }),
-  removeTeam: (teamId) => request(`/api/ops/teams/${teamId}`, { method: "DELETE", body: {}, staff: true }),
-  splitManualTeam: (teamId, groups, confirmationNote) => request(`/api/ops/teams/${teamId}/split`, { method: "POST", body: { groups, confirmationNote }, staff: true }),
-  releaseManualMembers: (teamId, memberIds, confirmationNote) => request(`/api/ops/teams/${teamId}/release`, { method: "POST", body: { memberIds, confirmationNote }, staff: true }),
-  confirmTeam: (teamId) => request(`/api/ops/teams/${teamId}/confirm`, { method: "POST", body: {}, staff: true }),
-  updateTeamStatus: (teamId, status) => request(`/api/ops/teams/${teamId}/status`, { method: "PUT", body: { status }, staff: true }),
-  updateEventGates: (gates) => request("/api/ops/event-gates", { method: "PUT", body: { gates }, staff: true }),
-  updateEventSettings: (payload) => request("/api/ops/event-settings", { method: "PUT", body: payload, staff: true }),
-  importResourceCodes: ({ gamePortalCodes }) => request("/api/ops/codes/import", { method: "POST", body: { gamePortalCodes }, staff: true }),
-  batchIssueCodes: (teamIds) => request("/api/ops/codes/batch-issue", { method: "POST", body: { teamIds }, staff: true }),
-  backfillGamePortalCodes: () => request("/api/admin/codes/game-portal/backfill", { method: "POST", body: {}, staff: true }),
-  diagnostics: () => request("/api/admin/diagnostics", { staff: true }),
-  archiveAndResetEvent: (confirmation) => request("/api/admin/event/archive-reset", { method: "POST", body: { confirmation }, staff: true }),
-  setEventLinks: (workshopUrl, gamePortalUrl) => request("/api/ops/event-links", { method: "PUT", body: { workshopUrl, gamePortalUrl }, staff: true }),
-  reclaimCode: (teamId) => request(`/api/admin/teams/${teamId}/reclaim-code`, { method: "POST", body: {}, staff: true }),
-  issueCode: (teamId) => request(`/api/ops/teams/${teamId}/issue-code`, { method: "POST", body: {}, staff: true }),
-  issueGamePortalCode: (teamId) => request(`/api/ops/teams/${teamId}/issue-game-portal-code`, { method: "POST", body: {}, staff: true }),
-  workshopNote: (teamId, note = "") => request(`/api/ops/workshop/teams/${teamId}/note`, { method: "PUT", body: { note }, staff: true }),
-  qualify: (teamId) => request(`/api/ops/qualification/teams/${teamId}/confirm`, { method: "POST", body: {}, staff: true }),
-  revokeQualification: (teamId, note) => request(`/api/ops/qualification/teams/${teamId}/revoke`, { method: "POST", body: { note }, staff: true }),
-  freezeCompetition: (teamIds) => request("/api/ops/competition/freeze", { method: "POST", body: { teamIds }, staff: true }),
-  unfreezeCompetition: () => request("/api/ops/competition/unfreeze", { method: "POST", body: {}, staff: true }),
-  tournament: () => request("/api/ops/competition/generate", { method: "POST", body: {}, staff: true }),
-  advanceGroupRound: () => request("/api/ops/competition/advance-group-round", { method: "POST", body: {}, staff: true }),
-  advanceKnockoutRound: () => request("/api/ops/competition/advance-knockout-round", { method: "POST", body: {}, staff: true }),
-  updateTournamentGroups: (groups) => request("/api/ops/competition/groups", { method: "PUT", body: { groups }, staff: true }),
-  swapTournamentTeams: (firstTeamId, secondTeamId) => request("/api/ops/competition/swap", { method: "POST", body: { firstTeamId, secondTeamId }, staff: true }),
-  generateKnockout: () => request("/api/ops/competition/knockout", { method: "POST", body: {}, staff: true }),
-  voidTournament: (reason) => request("/api/ops/competition/void", { method: "POST", body: { reason }, staff: true }),
-  result: (matchId, scoreA, scoreB) => request(`/api/ops/matches/${matchId}/result`, { method: "POST", body: { scoreA, scoreB }, staff: true }),
-};
-
-async function refresh() {
+async function acquire() {
+  const started = epoch;
+  resourceState('正在准备你的资源…');
   try {
-    const statePath = location.pathname === "/admin" && context.adminSession ? "/api/admin/state" : context.staffSession ? "/api/ops/state" : "/api/state";
-    context.state = await request(statePath, { staff: Boolean(context.staffSession) });
-    context.error = "";
+    const view = await api('/api/me/resource', {});
+    if (started !== epoch) return;
+    showIdentity(view);
+    if (view.resource) $('#resources').innerHTML = resourceCards(view.resource, view.event.tutorialUrl);
+    else resourceState(view.event.resourcesReady ? '资源暂时已领完，请联系工作人员' : '活动入口尚未配置，请联系工作人员', '刷新资源');
   } catch (error) {
-    if (error.status === 403 && (context.staffSession || context.adminSession)) {
-      sessionStorage.removeItem(STAFF_KEY); sessionStorage.removeItem(ADMIN_KEY); context.staffSession = ""; context.adminSession = "";
-      if (location.pathname === "/admin") history.replaceState({}, "", "/staff");
-      context.state = await request("/api/state"); context.error = "登录状态已失效，请重新输入工作人员 PIN。";
-    } else context.error = error.message || "暂时无法加载活动数据";
+    if (started !== epoch) return;
+    if (error.status === 401) login(authMode === 'email' ? '会话已过期，请重新填写原邮箱。原资源会保留。' : '登录已过期，请重新验证邮箱。原资源会保留。');
+    else resourceState('暂时无法获取资源，请重试', '重试');
   }
-  render();
 }
-async function login(payload) { const result = await api.staffLogin(payload); context.staffSession = result.staffSession; sessionStorage.setItem(STAFF_KEY, result.staffSession); await refresh(); }
-async function loginAdmin(adminPin) { const result = await api.adminLogin(adminPin); context.adminSession = result.adminSession; context.staffUi.adminAccessOpen = false; sessionStorage.setItem(ADMIN_KEY, result.adminSession); history.pushState({}, "", "/admin"); await refresh(); }
-function render() {
-  if (!context.state) { app.innerHTML = `<main class="loading-screen"><p>${context.error || "正在加载 Agentic Football 现场运营台…"}</p></main>`; return; }
-  const focus = captureInputFocus();
-  const surface = document.createElement("main"); surface.className = "app-surface"; app.replaceChildren(surface);
-  const rerender = async () => refresh();
-  const logout = () => { sessionStorage.removeItem(STAFF_KEY); sessionStorage.removeItem(ADMIN_KEY); context.staffSession = ""; context.adminSession = ""; history.pushState({}, "", "/"); refresh(); };
-  if (location.pathname === "/admin") renderAdmin(surface, context.state, api, { refresh: rerender, ui: context.adminUi, hasAdmin: Boolean(context.adminSession), returnToStaff: () => { context.staffUi.adminAccessOpen = false; history.pushState({}, "", "/staff"); refresh(); } });
-  else if (location.pathname === "/staff" || context.staffSession) renderStaff(surface, context.state, api, { login, adminLogin: loginAdmin, refresh: rerender, ui: context.staffUi, loggedIn: Boolean(context.staffSession), logout });
-  else renderParticipant(surface, context.state, api, rerender);
-  if (context.error) { const notice = surface.querySelector(".notice"); if (notice) notice.textContent = context.error; }
-  if (context.feedbackOpen) surface.insertAdjacentHTML("beforeend", feedbackModal());
-  restoreDrafts(surface);
-  restoreInputFocus(surface, focus);
+async function requestOtp() {
+  setBusy(true); message($('#auth-message'));
+  try {
+    challenge = await api('/api/auth/otp/request', { email: $('#email').value });
+    $('#email').value = challenge.email; $('#challenge-email').textContent = challenge.email;
+    $('#email-form').hidden = true; $('#verify-panel').hidden = false;
+    $('#demo-code-hint').hidden = !challenge.demoCode; $('#demo-code').textContent = challenge.demoCode || '';
+    $('#otp').value = ''; $('#otp').focus(); resendAt = Date.now() + challenge.retryAfterSeconds * 1000;
+    clearInterval(timer); timer = setInterval(tick, 250);
+  } catch (error) { message($('#auth-message'), error.message, true); }
+  finally { setBusy(false); }
 }
-function feedbackModal() { return `<div class="modal-backdrop feedback-backdrop"><section class="dispatch-modal feedback-modal" role="dialog" aria-modal="true" aria-label="提交反馈"><div class="modal-header"><div><h2>反馈</h2></div><button type="button" class="text-button" data-feedback-close>关闭</button></div><form id="feedback-form" class="stack"><label>你的反馈<textarea name="note" rows="4" maxlength="800" required placeholder="问题、建议或现场情况"></textarea></label><button>提交反馈</button></form></section></div>`; }
-app.addEventListener("click", (event) => { const button = event.target.closest("button"); if (!button) return; if (button.dataset.feedback !== undefined) { context.feedbackOpen = true; render(); } if (button.dataset.feedbackClose !== undefined) { context.feedbackOpen = false; render(); } });
-app.addEventListener("submit", async (event) => { const form = event.target; if (!(form instanceof HTMLFormElement) || form.id !== "feedback-form") return; event.preventDefault(); const button = form.querySelector("button"); if (button) button.disabled = true; try { await api.submitFeedback(new FormData(form).get("note")); context.feedbackOpen = false; await refresh(); } catch (error) { const notice = form.closest(".app-surface")?.querySelector(".notice"); if (notice) notice.textContent = error.message; else window.alert(error.message); } finally { if (button) button.disabled = false; } });
-window.addEventListener("popstate", refresh);
-refresh();
-window.setInterval(() => { if (location.pathname !== "/admin") refresh(); }, 5000);
+$('#email-form').addEventListener('submit', event => {
+  event.preventDefault(); if (busy) return;
+  if (authMode === 'email') finishLogin('/api/auth/email', { email: $('#email').value });
+  else requestOtp();
+});
+$('#resend-otp').addEventListener('click', requestOtp);
+$('#change-email').addEventListener('click', () => { login(); $('#email').focus(); });
+async function finishLogin(path, data) {
+  setBusy(true); message($('#auth-message'));
+  try {
+    const view = await api(path, data);
+    showIdentity(view);
+    if (view.resource) $('#resources').innerHTML = resourceCards(view.resource, view.event.tutorialUrl);
+    else resourceState(view.event.resourcesReady ? '资源暂时已领完，请联系工作人员' : '活动入口尚未配置，请联系工作人员', '刷新资源');
+  } catch (error) {
+    if (error.code === 'ALLOCATION_RETRY' || !error.status) {
+      try { const view = await api('/api/me'); if (view.role === 'participant') { showIdentity(view); resourceState('暂时无法获取资源，请重试', '重试'); return; } } catch { /* Keep the login form when the session cannot be recovered. */ }
+    }
+    message($('#auth-message'), error.message, true);
+  } finally { setBusy(false); }
+}
+$('#otp-form').addEventListener('submit', event => {
+  event.preventDefault(); if (!challenge || busy) return;
+  finishLogin('/api/auth/otp/verify', { challengeId: challenge.challengeId, code: $('#otp').value.trim() });
+});
+$('#logout').addEventListener('click', async () => {
+  $('#logout').disabled = true;
+  try { await api('/api/auth/logout', {}); login(); }
+  catch (error) { resourceState(error.message, '重试'); }
+  finally { $('#logout').disabled = false; }
+});
+async function boot() {
+  $('#boot-retry').hidden = true; message($('#boot-message'), '正在加载…');
+  try {
+    const config = await loadConfig(); authMode = config.authMode;
+    $('#send-otp').textContent = authMode === 'email' ? '领取资源' : '发送验证码';
+    $('#auth-intro').textContent = authMode === 'email' ? '填写自己的邮箱，直接领取资源。再次进入时请使用同一个邮箱。' : '用邮箱登录，获取 Workshop 和 Player Portal 入口。';
+    let view;
+    try { view = await api('/api/me'); } catch (error) { if (error.status !== 401) throw error; }
+    message($('#boot-message'));
+    if (view?.role === 'participant') { showIdentity(view); await acquire(); } else login();
+  } catch (error) { message($('#boot-message'), error.message, true); $('#boot-retry').hidden = false; }
+}
+$('#boot-retry').addEventListener('click', boot);
+boot();

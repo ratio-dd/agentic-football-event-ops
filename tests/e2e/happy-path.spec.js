@@ -1,0 +1,301 @@
+import { test, expect } from '@playwright/test';
+import { writeFile } from 'node:fs/promises';
+import { openDatabase } from '../../src/db/sqlite.js';
+
+const header = 'workshop_url,team_code';
+function csv(base, count = 2, longCode = false) {
+  return [header, ...Array.from({ length: count }, (_, i) => `${base}/2026-autumn-events/demo/workshop,${longCode ? 'TEAM-' + 'ABCDEFG123456789'.repeat(6) : `TEAM-0${i + 1}`}`)].join('\n');
+}
+test.beforeEach(() => {
+  // Only the dedicated E2E database is reset. No application reset endpoint exists.
+  const db = openDatabase('.local-data/minimal-e2e-v3.db');
+  db.exec("BEGIN IMMEDIATE; DELETE FROM resources; DELETE FROM participants; DELETE FROM teams; DELETE FROM workshops WHERE position > 1; UPDATE workshops SET url = '', code = ''; UPDATE events SET game_portal_url = '', tutorial_url = ''; COMMIT"); db.close();
+});
+async function staffLogin(page) {
+  await page.goto('/admin'); await page.getByLabel('密码', { exact: true }).fill('admin-password');
+  await page.getByRole('button', { name: '进入后台', exact: true }).click();
+  await expect(page.locator('#admin-workbench')).toBeVisible();
+  await expect(page.locator('#list-message')).not.toHaveText('正在加载名单…');
+}
+async function configureEvent(page, base, embedded = false) {
+  base += '/2026-autumn-events';
+  if (!(await page.locator('#settings-panel').isVisible())) await page.locator('#toggle-settings').click();
+  await page.getByLabel('Workshop URL', { exact: true }).fill(base + '/demo/workshop' + (embedded ? '?eventCode=EVENT-02' : ''));
+  await page.getByLabel('Event Code（可选）', { exact: true }).fill(embedded ? '' : 'EVENT-01');
+  await page.getByLabel('Player Portal URL', { exact: true }).fill(base + '/demo/player-portal');
+  await page.getByLabel('补充教程 URL（可选）', { exact: true }).fill(base + '/demo/tutorial');
+  await page.getByRole('button', { name: '保存配置', exact: true }).click();
+  await expect(page.locator('#settings-message')).toContainText('已保存');
+  await expect(page.locator('#refresh')).toBeEnabled();
+  await page.locator('#toggle-settings').click();
+}
+async function importCsv(page, content) {
+  if (!(await page.locator('#import-panel').isVisible())) await page.locator('#toggle-import').click();
+  await page.locator('#resource-file').setInputFiles({ name: 'resources.csv', mimeType: 'text/csv', buffer: Buffer.from(content) });
+  await page.locator('#import-submit').click(); await expect(page.locator('#import-message')).toContainText('导入成功');
+}
+async function participantLogin(page, email) {
+  await page.goto('/'); await page.getByLabel('邮箱', { exact: true }).fill(email);
+  await page.getByRole('button', { name: '发送验证码', exact: true }).click();
+  await expect(page.locator('#demo-code')).not.toBeEmpty();
+  await expect(page.locator('#verify-otp')).toBeEnabled();
+  const code = await page.locator('#demo-code').textContent();
+  await page.getByLabel('邮件验证码', { exact: true }).fill(code);
+  await page.getByRole('button', { name: '登录并领取资源', exact: true }).click();
+  await expect(page.locator('#participant-panel')).toBeVisible();
+  return page.evaluate(async () => (await fetch(document.querySelector('meta[name=app-base-path]').content + '/api/me')).json());
+}
+async function setup(browser, baseURL, count = 2, longCode = false) {
+  const adminContext = await browser.newContext({ baseURL }); const admin = await adminContext.newPage();
+  await staffLogin(admin); await configureEvent(admin, baseURL); await importCsv(admin, csv(baseURL, count, longCode));
+  const userContext = await browser.newContext({ baseURL, permissions: ['clipboard-read', 'clipboard-write'] });
+  const user = await userContext.newPage();
+  return { admin, adminContext, user, userContext, close: () => Promise.all([adminContext.close(), userContext.close()]) };
+}
+async function evidence(page, testInfo, name, role) {
+  const requested = page.viewportSize();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const runtime = await page.evaluate(() => ({ width: innerWidth, height: innerHeight, devicePixelRatio, href: location.href, scrollWidth: document.documentElement.scrollWidth }));
+  expect(runtime.width).toBe(requested.width); expect(runtime.height).toBe(requested.height); expect(runtime.scrollWidth).toBeLessThanOrEqual(runtime.width);
+  const metadata = testInfo.outputPath(`${name}.json`), screenshot = testInfo.outputPath(`${name}.png`);
+  await writeFile(metadata, JSON.stringify({ requested, runtime, role, backend: 'Node + SQLite', otp: 'demo', evidence: 'browserE2E and visualEvidence; human acceptance pending' }, null, 2));
+  await page.screenshot({ path: screenshot, fullPage: true });
+  await testInfo.attach(name, { path: screenshot, contentType: 'image/png' });
+}
+
+test('V02/V03/V05/V07 full participant and staff flow, both Workshop forms and refill', async ({ browser, baseURL }, testInfo) => {
+  const s = await setup(browser, baseURL); const extras = [];
+  try {
+    const a = await participantLogin(s.user, 'lin@example.test');
+    await expect(s.user.locator('.demo-banner')).toContainText('未发送邮件');
+    await expect(s.user.getByRole('button', { name: '复制 Event Code', exact: true })).toBeVisible();
+    await s.user.getByRole('button', { name: '复制 Team Code', exact: true }).click();
+    await expect(s.user.getByRole('button', { name: '复制 Team Code', exact: true })).toHaveText('已复制');
+    expect(await s.user.evaluate(() => navigator.clipboard.readText())).toBe('TEAM-01');
+    for (const [label, path] of [['进入 Workshop', '/2026-autumn-events/demo/workshop'], ['打开 Player Portal', '/2026-autumn-events/demo/player-portal'], ['查看补充教程', '/2026-autumn-events/demo/tutorial']]) {
+      const popupPromise = s.user.waitForEvent('popup'); await s.user.getByRole('link', { name: new RegExp(label.replace('？', '\\？')) }).click();
+      const popup = await popupPromise; await popup.waitForLoadState(); expect(new URL(popup.url()).pathname).toBe(path); await popup.close();
+      await expect(s.user.locator('#participant-panel')).toBeVisible();
+    }
+    await s.user.reload(); await expect(s.user.locator('#resources')).toContainText('TEAM-01');
+    expect((await s.user.evaluate(async () => (await fetch(document.querySelector('meta[name=app-base-path]').content + '/api/me')).json())).team.id).toBe(a.team.id);
+    const workshop = await s.user.locator('#resources .resource-card').nth(0).boundingBox();
+    const portal = await s.user.locator('#resources .resource-card').nth(1).boundingBox();
+    expect(Math.abs(workshop.y - portal.y)).toBeLessThan(1);
+    expect(portal.x).toBeGreaterThanOrEqual(workshop.x + workshop.width);
+    const tutorial = await s.user.locator('.tutorial-card').boundingBox();
+    expect(tutorial.x).toBeGreaterThanOrEqual(workshop.x + workshop.width); expect(portal.x).toBeGreaterThanOrEqual(tutorial.x + tutorial.width);
+    await expect(s.admin.locator('#inventory')).toContainText('资源共 2 份');
+    await evidence(s.user, testInfo, 'participant-desktop', 'participant lin');
+    await s.admin.locator('#toggle-import').click(); await s.admin.locator('#refresh').click();
+    await s.admin.locator('#email-search').fill('LIN@');
+    await expect(s.admin.locator('.participant-row')).toHaveCount(1);
+    const checkbox = s.admin.getByRole('checkbox', { name: '确认 lin@example.test 完成', exact: true });
+    await checkbox.focus(); await checkbox.press('Space');
+    await expect(checkbox).toBeChecked(); await expect(s.admin.locator('.row-message')).toHaveText('已保存'); await expect(checkbox).toBeFocused();
+    await s.admin.locator('#refresh').click(); await expect(s.admin.locator('#email-search')).toHaveValue('LIN@'); await expect(checkbox).toBeChecked();
+    await s.admin.getByRole('button', { name: '查看', exact: true }).click();
+    await expect(s.admin.locator('.resource-detail')).toContainText('EVENT-01');
+    await evidence(s.admin, testInfo, 'staff-desktop', 'staff');
+    await checkbox.uncheck(); await expect(s.admin.locator('.row-message')).toHaveText('已保存');
+    await s.admin.reload(); await expect(s.admin.getByRole('checkbox', { name: '确认 lin@example.test 完成', exact: true })).not.toBeChecked();
+    await configureEvent(s.admin, baseURL, true);
+    await s.user.reload(); await expect(s.user.getByRole('button', { name: '复制 Event Code', exact: true })).toHaveCount(0);
+    await expect(s.user.locator('#resources')).toContainText('TEAM-01');
+    const bContext = await browser.newContext({ baseURL }); extras.push(bContext); const b = await bContext.newPage();
+    await participantLogin(b, 'chen@example.test');
+    await expect(b.getByRole('button', { name: '复制 Event Code', exact: true })).toHaveCount(0);
+    await expect(b.getByRole('button', { name: '复制 Team Code', exact: true })).toBeVisible();
+    expect(await b.getByRole('link', { name: /进入 Workshop/ }).getAttribute('href')).toContain('?eventCode=EVENT-02');
+    const cContext = await browser.newContext({ baseURL }); extras.push(cContext); const c = await cContext.newPage();
+    const before = await participantLogin(c, 'zhou@example.test'); await expect(c.locator('#resources')).toContainText('资源暂时已领完');
+    await s.admin.locator('#refresh').click(); await expect(s.admin.getByRole('checkbox', { name: '确认 zhou@example.test 完成', exact: true })).toBeDisabled();
+    await importCsv(s.admin, header + `\n${baseURL}/2026-autumn-events/demo/workshop?eventCode=EVENT-02,TEAM-03`);
+    await c.getByRole('button', { name: '刷新资源', exact: true }).click(); await expect(c.locator('#resources')).toContainText('TEAM-03');
+    expect((await c.evaluate(async () => (await fetch(document.querySelector('meta[name=app-base-path]').content + '/api/me')).json())).team.id).toBe(before.team.id);
+    await s.user.locator('#logout').click(); const again = await participantLogin(s.user, 'lin@example.test'); expect(again.resource.id).toBe(a.resource.id);
+  } finally { await s.close(); await Promise.all(extras.map(c => c.close())); }
+});
+
+test('Mixed two-column CSV discovers reusable Workshops and rejects conflicting bindings atomically', async ({ browser, baseURL }, testInfo) => {
+  const adminContext = await browser.newContext({ baseURL }); const admin = await adminContext.newPage(); const users = [];
+  try {
+    await staffLogin(admin); await admin.locator('#toggle-settings').click();
+    await admin.getByLabel('Player Portal URL', {exact:true}).fill(baseURL + '/2026-autumn-events/demo/player-portal');
+    await admin.getByLabel('补充教程 URL（可选）', {exact:true}).fill(baseURL + '/2026-autumn-events/demo/tutorial');
+    const urls = ['?entry=A','?entry=B&code=B','?entry=A','?entry=C&code=C'].map(q => baseURL + '/2026-autumn-events/demo/workshop' + q);
+    const content = [header,...urls.map((url,i) => `${url},MIX-${i}`)].join('\n');
+    await importCsv(admin,content);
+    await expect(admin.locator('.workshop-setting')).toHaveCount(3);
+    await expect(admin.locator('#portal-url')).toHaveValue(baseURL + '/2026-autumn-events/demo/player-portal');
+    await expect(admin.locator('#tutorial-url')).toHaveValue(baseURL + '/2026-autumn-events/demo/tutorial');
+    await expect(admin.locator('#workshop-url')).toHaveValue(urls[0]);
+    await admin.locator('#workshop-code').fill('EVENT-A'); await admin.locator('#settings-save').click();
+    await expect(admin.locator('#settings-message')).toContainText('已保存');
+    await admin.route('**/api/admin/resources/import', async route => { await route.fetch(); await route.abort('failed'); });
+    await admin.locator('#import-submit').click(); await expect(admin.locator('#import-message')).toContainText('重新导入');
+    await admin.unroute('**/api/admin/resources/import'); await importCsv(admin,content);
+    await expect(admin.locator('#import-message')).toContainText('新增 0 份，跳过 4 份');
+    await admin.locator('#resource-file').setInputFiles({name:'wrong.csv',mimeType:'text/csv',buffer:Buffer.from(header + `\n${baseURL}/new,ROLL-BACK\n${urls[1]},MIX-0`)});
+    await admin.locator('#import-submit').click(); await expect(admin.locator('#import-message')).toContainText('已绑定其他 Workshop');
+    await admin.locator('#refresh').click(); await expect(admin.locator('#inventory')).toContainText('资源共 4 份');
+    await expect(admin.locator('.workshop-setting')).toHaveCount(3);
+    for (let i = 0; i < 4; i++) {
+      const context = await browser.newContext({baseURL}); users.push(context); const page = await context.newPage();
+      const person = await participantLogin(page, `binding-${i}@example.test`);
+      expect(person.resource.gamePortalCode).toBe(`MIX-${i}`);
+      await expect(page.getByRole('link',{name:/进入 Workshop/})).toHaveAttribute('href',urls[i]);
+      await expect(page.getByRole('button',{name:'复制 Event Code',exact:true})).toHaveCount(i === 0 || i === 2 ? 1 : 0);
+      await page.reload(); await expect(page.locator('#resources')).toContainText(person.resource.gamePortalCode);
+    }
+    await admin.locator('#refresh').click(); await expect(admin.locator('#inventory')).toHaveText('资源共 4 份 · 已领取 4 份 · 剩余 0 份');
+    await expect(admin.locator('.resource-workshop')).toHaveCount(4);
+    await evidence(admin,testInfo,'workshop-binding-desktop','staff');
+    await admin.setViewportSize({width:390,height:844}); await evidence(admin,testInfo,'workshop-binding-mobile','staff');
+  } finally { await adminContext.close(); await Promise.all(users.map(c=>c.close())); }
+});
+
+test('V01/V05/V09 wrong OTP, changed email, copy denial, loading, fetch failure and expired session', async ({ browser, baseURL }) => {
+  const s = await setup(browser, baseURL, 1);
+  try {
+    await s.user.goto('/'); await s.user.getByLabel('邮箱', { exact: true }).fill('old@example.test'); await s.user.locator('#send-otp').click();
+    await expect(s.user.locator('#resend-otp')).toBeDisabled();
+    await s.user.getByLabel('邮件验证码', { exact: true }).fill('000000'); await s.user.locator('#verify-otp').click();
+    await expect(s.user.locator('#auth-message')).toContainText('验证码不正确');
+    await s.user.locator('#change-email').click(); await s.user.getByLabel('邮箱', { exact: true }).fill('new@example.test'); await s.user.locator('#send-otp').click();
+    await expect(s.user.locator('#challenge-email')).toHaveText('new@example.test');
+    await expect(s.user.locator('#resend-otp')).toBeEnabled(); await s.user.locator('#resend-otp').click();
+    await expect(s.user.locator('#resend-otp')).toBeDisabled();
+    await expect(s.user.locator('#verify-otp')).toBeEnabled();
+    await s.user.getByLabel('邮件验证码', { exact: true }).fill(await s.user.locator('#demo-code').textContent()); await s.user.locator('#verify-otp').click();
+    await expect(s.user.locator('#participant-email')).toHaveText('new@example.test');
+    await s.user.evaluate(() => { navigator.clipboard.writeText = async () => { throw new Error('permission denied'); }; });
+    await s.user.getByRole('button', { name: '复制 Team Code', exact: true }).click(); await expect(s.user.locator('#resources')).toContainText('未能复制，请选中后手动复制');
+    let release; const gate = new Promise(resolve => { release = resolve; });
+    await s.user.route('**/api/me/resource', async route => { await gate; await route.fulfill({ status: 503, json: { error: { message: 'failure' } } }); });
+    await s.user.reload(); await expect(s.user.locator('#resources')).toHaveText('正在准备你的资源…'); release();
+    await expect(s.user.locator('#resources')).toContainText('暂时无法获取资源'); await expect(s.user.locator('#resources')).not.toContainText('已领完');
+    await s.user.unroute('**/api/me/resource'); await s.user.getByRole('button', { name: '重试', exact: true }).click(); await expect(s.user.locator('#resources')).toContainText('TEAM-01');
+    await s.user.route('**/api/me/resource', route => route.fulfill({ status: 401, json: { error: { message: 'expired' } } }));
+    await s.user.reload(); await expect(s.user.locator('#auth-message')).toContainText('原资源会保留'); await expect(s.user.locator('#resources')).toBeEmpty();
+  } finally { await s.close(); }
+});
+
+test('V07 save failure rolls back, other rows work, lost response reconciles persisted state', async ({ browser, baseURL }) => {
+  const s = await setup(browser, baseURL, 2); const secondContext = await browser.newContext({ baseURL });
+  try {
+    await participantLogin(s.user, 'first@example.test'); await participantLogin(await secondContext.newPage(), 'second@example.test');
+    await s.admin.locator('#toggle-import').click(); await s.admin.locator('#refresh').click();
+    const first = s.admin.getByRole('checkbox', { name: '确认 first@example.test 完成', exact: true });
+    const second = s.admin.getByRole('checkbox', { name: '确认 second@example.test 完成', exact: true });
+    let release; const gate = new Promise(resolve => { release = resolve; });
+    await s.admin.route('**/completion', async route => { await gate; await route.fulfill({ status: 500, json: { error: { message: 'injected' } } }); });
+    await first.check(); await expect(first).toBeDisabled(); await expect(second).toBeEnabled(); release();
+    await expect(first).not.toBeChecked(); await expect(s.admin.getByText('未能保存，请重试', { exact: true })).toBeVisible();
+    await s.admin.unroute('**/completion');
+    await s.admin.route('**/completion', async route => { await route.fetch(); await route.abort('failed'); });
+    await first.check(); await expect(s.admin.getByText('已核实保存结果', { exact: true })).toBeVisible(); await expect(first).toBeChecked();
+    await s.admin.unroute('**/completion'); await s.admin.reload(); await expect(first).toBeChecked();
+    await first.uncheck(); await expect(s.admin.getByText('已保存', { exact: true })).toBeVisible();
+  } finally { await s.close(); await secondContext.close(); }
+});
+
+test('V06/V09 import errors and empty, no-match and failed-list states stay distinct', async ({ page, baseURL }) => {
+  await staffLogin(page); await expect(page.locator('#list-message')).toHaveText('还没有参与者登录');
+  await page.locator('#toggle-import').click();
+  await page.locator('#resource-file').setInputFiles({ name: 'bad.csv', mimeType: 'text/csv', buffer: Buffer.from(header + '\nTEAM-01,extra') });
+  await page.locator('#import-submit').click(); await expect(page.locator('#import-message')).toContainText('第 2 行'); await expect(page.locator('#import-message')).toContainText('未导入任何资源');
+  await importCsv(page, csv(baseURL, 1)); await importCsv(page, csv(baseURL, 1)); await expect(page.locator('#import-message')).toContainText('跳过 1 份');
+  await page.route('**/api/admin/state', route => route.abort('failed')); await page.locator('#refresh').click();
+  await expect(page.locator('#list-message')).toHaveText('暂时无法读取名单，请重试');
+  await page.locator('#email-search').fill('nobody');
+  await expect(page.locator('#list-message')).toHaveText('暂时无法读取名单，请重试');
+  await page.unroute('**/api/admin/state'); await page.locator('#list-retry').click(); await expect(page.locator('#list-message')).toHaveText('还没有参与者登录');
+});
+
+test('V09 390px layouts keep long email and codes readable and preserve search', async ({ browser, baseURL }, testInfo) => {
+  const s = await setup(browser, baseURL, 1, true);
+  try {
+    const email = 'very-long-participant-email-for-mobile-checking@example.test';
+    await s.user.setViewportSize({ width: 390, height: 844 }); await participantLogin(s.user, email);
+    const workshop = await s.user.locator('#resources .resource-card').nth(0).boundingBox();
+    const portal = await s.user.locator('#resources .resource-card').nth(1).boundingBox();
+    expect(Math.abs(workshop.x - portal.x)).toBeLessThan(1);
+    expect(portal.y).toBeGreaterThanOrEqual(workshop.y + workshop.height);
+    const tutorial = await s.user.locator('.tutorial-card').boundingBox();
+    expect(tutorial.y).toBeGreaterThanOrEqual(workshop.y + workshop.height); expect(portal.y).toBeGreaterThanOrEqual(tutorial.y + tutorial.height);
+    await evidence(s.user, testInfo, 'participant-mobile', 'participant long email');
+    await s.admin.setViewportSize({ width: 390, height: 844 }); await s.admin.locator('#toggle-import').click(); await s.admin.locator('#refresh').click();
+    await s.admin.locator('#email-search').fill('no-such-person'); await expect(s.admin.locator('#list-message')).toHaveText('没有找到匹配的邮箱');
+    await s.admin.locator('#clear-search').click(); await expect(s.admin.locator('.participant-row')).toHaveCount(1);
+    await s.admin.getByRole('button', { name: '查看', exact: true }).click();
+    await expect(s.admin.locator('.resource-detail')).toBeVisible(); await evidence(s.admin, testInfo, 'staff-mobile', 'staff');
+    await s.admin.locator('#email-search').fill('VERY-LONG'); await s.admin.locator('#refresh').click(); await expect(s.admin.locator('#email-search')).toHaveValue('VERY-LONG');
+    const checkbox = s.admin.getByRole('checkbox'); await checkbox.check(); await expect(s.admin.getByText('已保存', { exact: true })).toBeVisible();
+  } finally { await s.close(); }
+});
+
+test('V07 late refresh cannot overwrite completion saved after the snapshot', async ({ browser, baseURL }) => {
+  const s = await setup(browser, baseURL, 1);
+  try {
+    await participantLogin(s.user, 'a@example.test'); await s.admin.locator('#refresh').click();
+    const checkbox = s.admin.getByRole('checkbox'); await expect(checkbox).toBeVisible();
+    let release, snapshot; const gate = new Promise(resolve => { release = resolve; }); const taken = new Promise(resolve => { snapshot = resolve; });
+    await s.admin.route('**/api/admin/state', async route => { const response = await route.fetch(); snapshot(); await gate; await route.fulfill({ response }); });
+    await s.admin.locator('#refresh').click(); await taken;
+    await checkbox.check(); await expect(s.admin.getByText('已保存', { exact: true })).toBeVisible(); release();
+    await expect(s.admin.locator('#refresh')).toBeEnabled(); await expect(checkbox).toBeChecked();
+    await s.admin.unroute('**/api/admin/state');
+  } finally { await s.close(); }
+});
+
+test('V04 a late resource response cannot restore private content after logout', async ({ browser, baseURL }) => {
+  const s = await setup(browser, baseURL, 1);
+  try {
+    await participantLogin(s.user, 'logout@example.test');
+    let release, requested; const gate = new Promise(resolve => { release = resolve; }); const started = new Promise(resolve => { requested = resolve; });
+    await s.user.route('**/api/me/resource', async route => { const response = await route.fetch(); requested(); await gate; await route.fulfill({ response }); });
+    await s.user.reload(); await started; await s.user.locator('#logout').click(); await expect(s.user.locator('#auth-panel')).toBeVisible(); release();
+    await expect(s.user.locator('#participant-panel')).toBeHidden(); await expect(s.user.locator('#resources')).toBeEmpty();
+  } finally { await s.close(); }
+});
+
+test('Shared settings save/retry, pending edits, one inventory and activity-path template work together', async ({ browser, baseURL }, testInfo) => {
+  const adminContext = await browser.newContext({ baseURL }); const admin = await adminContext.newPage();
+  const userContext = await browser.newContext({ baseURL }); const user = await userContext.newPage();
+  try {
+    await staffLogin(admin); expect(new URL(admin.url()).pathname).toBe('/2026-autumn-events/staff');
+    await importCsv(admin, [header, ...['ONE','ONE','TWO'].map(code => `${baseURL}/2026-autumn-events/demo/workshop,${code}`)].join('\n'));
+    await expect(admin.locator('#import-message')).toContainText('新增 2 份，跳过 1 份');
+    await expect(admin.locator('#inventory')).toHaveText('资源共 2 份 · 已领取 0 份 · 剩余 2 份');
+    expect(await admin.getByRole('link', { name: '下载 CSV 模板' }).getAttribute('href')).toBe('/2026-autumn-events/resource-template.csv');
+    await participantLogin(user, 'waiting@example.test'); await expect(user.locator('#resources')).toContainText('活动入口尚未配置');
+    await admin.locator('#toggle-settings').click();
+    await admin.getByLabel('Workshop URL', { exact: true }).fill(baseURL + '/2026-autumn-events/demo/workshop');
+    await admin.getByLabel('Event Code（可选）', { exact: true }).fill('SHARED');
+    await admin.getByLabel('Player Portal URL', { exact: true }).fill(baseURL + '/2026-autumn-events/demo/player-portal');
+    await admin.locator('#refresh').click(); await expect(admin.locator('#refresh')).toBeEnabled();
+    await expect(admin.getByLabel('Event Code（可选）', { exact: true })).toHaveValue('SHARED');
+    await admin.route('**/api/admin/event', route => route.fulfill({ status: 503, json: { error: { message: '未能保存，请重试' } } }));
+    await admin.locator('#settings-save').click(); await expect(admin.locator('#settings-message')).toContainText('未能保存');
+    await expect(admin.getByLabel('Event Code（可选）', { exact: true })).toHaveValue('SHARED');
+    await admin.unroute('**/api/admin/event'); await admin.locator('#settings-save').click();
+    await expect(admin.locator('#settings-message')).toContainText('已保存');
+    await user.getByRole('button', { name: '刷新资源', exact: true }).click(); await expect(user.locator('#resources')).toContainText('ONE');
+    await admin.locator('#refresh').click(); await expect(admin.locator('#inventory')).toHaveText('资源共 2 份 · 已领取 1 份 · 剩余 1 份');
+    await admin.reload(); await expect(admin.locator('#inventory')).toContainText('已领取 1 份');
+    await admin.locator('#toggle-settings').click(); await expect(admin.getByLabel('Event Code（可选）', { exact: true })).toHaveValue('SHARED');
+    await expect(user.locator('#tutorial')).toHaveCount(0);
+    const tutorialUrl = baseURL + '/2026-autumn-events/demo/tutorial?source=staff';
+    await admin.locator('#tutorial-url').fill(tutorialUrl); await admin.locator('#refresh').click();
+    await expect(admin.locator('#refresh')).toBeEnabled(); await expect(admin.locator('#tutorial-url')).toHaveValue(tutorialUrl);
+    await admin.locator('#settings-save').click(); await expect(admin.locator('#settings-message')).toContainText('已保存');
+    await user.reload(); await expect(user.locator('#tutorial')).toHaveAttribute('href',tutorialUrl);
+    await expect(user.locator('#tutorial')).toHaveAttribute('target','_blank');
+    await evidence(admin, testInfo, 'settings-desktop', 'staff');
+    await admin.setViewportSize({ width: 390, height: 844 }); await evidence(admin, testInfo, 'settings-mobile', 'staff');
+    await admin.locator('#tutorial-url').fill(''); await admin.locator('#settings-save').click(); await expect(admin.locator('#settings-message')).toContainText('已保存');
+    await user.reload(); await expect(user.locator('#tutorial')).toHaveCount(0);
+    await expect(user.locator('#resources .resource-card')).toHaveCount(2);
+  } finally { await adminContext.close(); await userContext.close(); }
+});

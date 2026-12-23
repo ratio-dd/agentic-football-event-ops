@@ -1,0 +1,44 @@
+PRAGMA foreign_keys = ON;
+PRAGMA journal_mode = WAL;
+PRAGMA busy_timeout = 5000;
+
+CREATE TABLE IF NOT EXISTS events (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  tutorial_url TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS teams (
+  id TEXT PRIMARY KEY,
+  event_id TEXT NOT NULL REFERENCES events(id),
+  code TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE(event_id, code),
+  UNIQUE(id, event_id)
+);
+CREATE TABLE IF NOT EXISTS participants (
+  id TEXT PRIMARY KEY,
+  event_id TEXT NOT NULL REFERENCES events(id),
+  team_id TEXT NOT NULL UNIQUE,
+  email TEXT NOT NULL,
+  completed_at TEXT,
+  created_at TEXT NOT NULL,
+  FOREIGN KEY(team_id, event_id) REFERENCES teams(id, event_id),
+  UNIQUE(event_id, email)
+);
+CREATE TABLE IF NOT EXISTS resources (
+  id TEXT PRIMARY KEY,
+  event_id TEXT NOT NULL REFERENCES events(id),
+  label TEXT NOT NULL DEFAULT '',
+  workshop_url TEXT NOT NULL,
+  workshop_code TEXT NOT NULL DEFAULT '',
+  game_portal_url TEXT NOT NULL,
+  game_portal_code TEXT NOT NULL CHECK(length(game_portal_code) > 0),
+  team_id TEXT UNIQUE,
+  assigned_at TEXT,
+  created_at TEXT NOT NULL,
+  FOREIGN KEY(team_id, event_id) REFERENCES teams(id, event_id),
+  CHECK((team_id IS NULL AND assigned_at IS NULL) OR (team_id IS NOT NULL AND assigned_at IS NOT NULL)),
+  UNIQUE(event_id, game_portal_url, game_portal_code)
+);
+PRAGMA user_version = 1;

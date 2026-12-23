@@ -1,130 +1,115 @@
-# Football Workbench
+# AFC Workbench
 
-Football Workbench 是一个面向 Agentic Football 现场活动的开源运营工作台。它帮助参与者、Staff、TA 和 Admin 在同一个单场活动中完成登记、编组、资源发放、资格确认和比赛运营。
+参与者用邮箱登录后自动领取一份 Workshop 与 Player Portal 资源；工作人员导入资源、按邮箱找人并确认完成。保留 `Participant → Team → Resource`，每人自动创建一个 Team。
 
-仓库名是 `agentic-football-event-ops`，本地目录历史上使用 `operator-workbench`，产品名统一使用 **Football Workbench**。
+本仓库当前 `main` 实现这个 MVP 精简版。旧版完整工作台（组队、赛事、大屏等）已归档在标签 `legacy/full-workbench-v0.1.0`；这些能力后续基于 MVP 重新开发为可选模块，当前未实现。产品方向与待讨论问题见 GitHub Issue #3。
 
-Football Workbench 不替代 AWS Workshop、Game Portal、外部报名系统或官方身份系统，也不代办这些系统中的注册和登录。
+架构、页面和反馈验证闭环均已确认。现在提供三种显式模式：`AUTH_MODE=email` 填写邮箱直接领取、`cognito` 真实邮件 OTP，以及只用于本地的测试 OTP demo。2026-10-14 已获授权将 email 模式部署到现有 Lightsail，[线上网站](https://afc.awscommunity.cn/2026-autumn-events) 与[工作人员后台](https://afc.awscommunity.cn/2026-autumn-events/staff)继续使用原 UG 域名；旧数据保留。
 
-## 当前能力
+2026-10-17 最新确认：CSV 使用 `workshop_url,team_code` 两列，按行绑定，自动汇总任意数量的可复用 Workshop 入口。Player Portal 与补充教程 URL 在后台统一配置，库存仍只统计一组。根路径和旧 `/admin` 跳转到活动入口。绑定规则见[架构与领域模型](docs/architecture-and-domain.md)。
 
-以下能力存在于当前 `main` 分支的代码中：
+## 10 月 17 日活动备用入口
 
-| 模块 | 当前能力 |
+用户已接受本次现场活动使用自填邮箱：不发送验证码、不验证邮箱归属。同一个规范化邮箱仍取得原 Participant、Team 和 Resource；**知道别人的邮箱也能取得其资源**，不可将该模式描述为邮箱身份验证。工作人员后台继续使用独立密码。
+
+通过 `AUTH_MODE=email` 显式启用，OTP 模式不存在这个绕过入口。活动名称为“深圳Community Day workshop”，教程 URL 由后台配置，留空时隐藏入口。旧站数据保留、不迁移，新版使用独立数据库。部署包及回退步骤见 [部署说明](deploy/README.md)。
+
+## 启动演示
+
+需要 Node.js 24 或更新版本。安装开发依赖后启动：
+
+```sh
+npm install
+npm run demo
+```
+
+- 参与者入口：[http://localhost:4380/](http://localhost:4380/)。输入例如 `lin@example.test`，点击发送验证码；测试验证码直接显示在卡片里。
+- 工作人员入口：[http://localhost:4380/staff](http://localhost:4380/staff)。本地演示密码为 `demo-staff`。
+- 同时体验两个角色时，分别使用普通窗口和无痕窗口；同一浏览器会话登录另一个角色会替换原身份。
+- 演示只监听 `127.0.0.1`，不支持以 `NODE_ENV=production` 启动。`npm start` 要求显式配置 OTP provider，不会悄悄启用测试登录。
+
+首次启动在 `.local-data/minimal-demo-v2.db` 创建两份虚构 Team Code，以及公共 Workshop/Player Portal 占位入口。在后台活动配置中清空 Event Code 并保存带 Code 的完整 URL，即可演示另一种入口。后续重启保留数据，不补库存；原本地 v1 演示库保留。
+
+原 `.local-data/event.db` 保留。打开旧版数据库时明确拒绝，不自动迁移、清空或拆分已有 Team。
+
+## 本地真实邮件 OTP
+
+本机已配置 `.env.local-otp`，运行：
+
+```sh
+npm run otp:local
+```
+
+入口为 [http://localhost:4381/](http://localhost:4381/)，后台为 `/admin`。使用现有 `us-east-1` Cognito Essentials User Pool 和无客户端密钥的 App Client；SES 沿用已验证的 Gmail 发件地址。当前只允许指定的已验证测试邮箱登录，SES 仍在沙箱中。
+
+配置模板见 [.env.example](.env.example)。实际配置与随机后台密码只保存在被 Git 忽略的 `.env.local-otp`；应用不需要 AWS Access Key、IAM 登录凭据或客户端密钥。`COGNITO_USER_POOL_ID` 用于记录资源，运行时认证使用 Region 和 Client ID。本机 Node v25.9.0 已验证 `NODE_USE_ENV_PROXY=1` 可使用现有 HTTPS 代理；没有代理需求的环境无需该项。
+
+联调使用独立的 `.local-data/minimal-real-otp.db`。其中一份资料明确标记为本地占位资源，Workshop、Player Portal 与教程链接指向 4380 的演示页面；体验这些入口时另开终端运行 `npm run demo`。它们不能用于真实活动。
+
+验证码挑战有效期为 5 分钟，重发间隔 30 秒，最多尝试 5 次。验证码只通过邮件接收，不显示在网页或 API 响应中。服务重启后需重新发送验证码、登录，SQLite 中的原 Team 和资源保持不变。
+
+2026-10-17 更新：两列 CSV 和可配置补充教程已上线，当前版本为 `e5e4b3464a13`（支持用户指定的简单后台密码），公网验证通过；本次发布结果见 `output/release-verification/production.json`。
+
+## 演示流程
+
+1. 用 `lin@example.test` 登录，复制两种 Code，打开平台入口和教程。
+2. 后台按邮箱搜索，展开资源详情，勾选完成，刷新确认保存，也可取消。
+3. 第二个邮箱领取另一份 Team Code；可以在 CSV 中填写不同 Workshop URL 后直接导入，用多个邮箱检查各自对应的入口。
+4. 后台导入新资源，第三个参与者点击“刷新资源”，使用原 Team 自动领到资源。
+
+可用于第 4 步的文件见 [补充演示资源 CSV](demo/refill-resources.csv)。后台下载的 [空白模板](public/resource-template.csv) 用于自行准备资源。
+
+CSV 使用两列，每行填写一个 Workshop URL 与对应的 Team Code：
+
+```csv
+workshop_url,team_code
+https://workshop.example.test/one,TEAM-001
+https://workshop.example.test/two,TEAM-002
+```
+
+CSV 每行填写完整 Workshop URL 与对应 Team Code，同一链接可重复使用；后台自动汇总入口，不需要提前确定数量、命名或选择 Workshop。可在“活动配置”按链接补填可选 Event Code；Player Portal URL 全活动共用。链接已含 Code 时 Event Code 留空，参与者不显示复制。修改入口只影响绑定它的资源；参与者始终只看到自己那一套入口。
+
+同一 Code 绑定相同 Workshop 时重复导入跳过；已绑定其他 Workshop 时整批拒绝，不替换原绑定或分配；空白行忽略，格式错误按实际行号报错，整批不导入。旧单列和 6 列模板会提示下载新版。库存只显示一组总份数、已领取和剩余。字段 ID 自动生成，操作者不填 id/label。
+
+教程属于活动，在后台“活动配置 → 补充教程 URL（可选）”维护。参与者页面顺序为 Workshop → 补充教程 → Player Portal，教程在新标签页打开；留空不显示，保存后刷新参与者页面生效。链接可稍后填写，重启不会覆盖。`TUTORIAL_URL` 仅用于首次建库的初始值。
+
+## 当前接口
+
+| 接口 | 用途 |
 | --- | --- |
-| 参与者入口 | 昵称登记与唯一性校验、自动生成一人队伍、浏览器绑定和昵称恢复、查看本队资源和个人赛程、提交反馈。 |
-| 现场编组 | Staff PIN 会话、按昵称搜索参与者；参与者登记后立即成为已确认的单人队，Staff 可合并或调整队伍。 |
-| 资源与资格 | 所有参与者使用统一 Workshop 入口；Admin 导入 Game Portal Code，Staff 按队发放、记录 Workshop 备注并确认参赛资格；Admin 可诊断、补发或回收 Game Portal Code，并处理资格例外。 |
-| 比赛运营 | Admin 冻结参赛名单、按 4–32 支实际队数生成小组赛、逐轮开放小组赛和淘汰赛；Staff 只录入当前轮赛果；系统计算积分并提供公开只读现场大屏。 |
-| 运行基础 | 操作审计、阶段开关、活动归档重置、SQLite 持久化、健康检查，以及分离的 feedback/live 部署配置。 |
+| `GET /api/config` | 只读活动名称、教程链接和认证模式，供登录页显示 |
+| `POST /api/auth/otp/request` | 通过当前 provider 请求验证码 |
+| `POST /api/auth/otp/verify` | 验证挑战、创建或恢复参与者与 Team、自动领取 |
+| `POST /api/auth/email` | 仅 email 模式启用，按自填邮箱创建或恢复参与者并领取；不验证邮箱归属 |
+| `POST /api/auth/login` | 工作人员登录，传入 `role: "admin"` 与密码 |
+| `POST /api/auth/logout` | 退出并撤销会话 |
+| `GET /api/me` | 只读当前身份和个人资源 |
+| `POST /api/me/resource` | 重新取回或领取自己的资源，可重复调用 |
+| `GET /api/admin/state` | 工作人员查看活动配置、统一库存和名单 |
+| `POST /api/admin/event` | 工作人员原子保存 `workshops` 列表与公共 `gamePortalUrl` |
+| `POST /api/admin/resources/import` | 提交 `csv` 和所选 `workshopId`，整批导入绑定资源 |
+| `POST /api/admin/participants/:id/completion` | 设置明确的 `completed: true/false` |
 
-核心现场闭环：
+以上接口在设置 `APP_BASE_PATH` 后加上活动前缀，例如 `/2026-autumn-events/api/admin/state`；静态文件和模板同样跟随前缀。
 
-1. Admin 配置活动链接、阶段开关并导入官方 Code。
-2. 参与者登记后自动成为一人队伍；Staff 按昵称搜索并按现场需要合并队伍。
-3. Staff 向已确认队伍发放资源；参与者在外部 Workshop 和 Game Portal 中自行操作。
-4. TA 核验练习赛后确认参赛资格，Admin 冻结最终名单。
-5. Admin 生成分组并逐轮开放比赛，Staff 录入当前轮赛果；当前轮全部结束后由 Admin 手动进入下一轮。
-6. 参与者查看自己的赛程，现场大屏展示公开赛况。
+健康检查保留 `GET /healthz` 和 `GET /health`。旧注册密码、组队、手动分配/撤回、赛事与大屏接口已移除。
 
-## 运行架构
+## 验证
 
-当前受支持的运行边界是 Lightsail 风格的单实例部署：
-
-```text
-参与者 / Staff / Admin / 现场大屏
-              |
-        Caddy（部署时）
-              |
-     Node.js HTTP 服务
-       |             |
- public/ 静态页面   worker/ API 与业务规则
-                       |
-              SQLite event_state
-```
-
-- [`worker/index.ts`](./worker/index.ts) 通过 Worker 风格的 `fetch` 接口承载 API、权限检查、状态转换和乐观版本写入。
-- [`lightsail/build-worker.mjs`](./lightsail/build-worker.mjs) 使用 esbuild 将 Worker 打包给 Node 运行。
-- [`lightsail/server.mjs`](./lightsail/server.mjs) 提供静态资源、`/healthz` 和 HTTP 适配；[`lightsail/sqlite-d1.mjs`](./lightsail/sqlite-d1.mjs) 把当前所需的 D1 接口映射到 SQLite。
-- [`public/`](./public/) 包含参与者、Staff/Admin 和 `/display` 页面，同一 Node 服务直接提供这些资源。
-- 当前业务状态以一个带版本号的 JSON 文档保存在 SQLite `event_state` 表中，适合单场、低并发现场；项目尚未承诺多活动租户或高可用集群。
-
-## 快速开始
-
-需要 Node.js `>=22.13.0` 和 npm。CI 当前使用 Node.js 24。
-
-```bash
-npm ci
-PORT=8787 STAFF_PINS='[{"id":"local-staff","pin":"replace-me","enabled":true}]' ADMIN_PIN=replace-admin npm run lightsail:start
-```
-
-启动后可访问：
-
-- `http://localhost:8787/`：参与者入口；
-- `http://localhost:8787/staff`：Staff 入口；
-- `http://localhost:8787/display`：公开现场大屏；
-- Admin 从 Staff 工作台中使用独立 Admin PIN 提权。
-
-默认本地数据库是 `.local-data/event.db`。不要把本地数据库、真实 PIN、官方 Code 或生产环境变量提交到仓库。
-
-### 显式写入八强名单
-
-现场赛果来自外部裁决或旧赛程时，Admin 可调用 `POST /api/ops/competition/knockout-entrants`，以 `teamNumbers` 按种子顺序提交恰好 8 支队伍。接口只接受当前冻结名单中已获资格的队伍；第 1 支对第 8 支、第 2 支对第 7 支，以此类推。该操作会立即锁定小组赛并生成八强赛，不接受部分名单。
-
-半决赛全部完成并由 Admin 开放下一轮后，系统会同时生成冠亚军决赛和三四名决赛：半决赛胜者进入冠亚军决赛，负者进入三四名决赛。
-
-```json
-{ "teamNumbers": ["T-001", "T-002", "T-003", "T-004", "T-005", "T-006", "T-007", "T-008"] }
-```
-
-## 测试
-
-```bash
-npm run lint
-npm run build
+```sh
 npm test
+npm run lint
+npm run test:e2e
 ```
 
-- `npm run lint` 执行当前 ESLint 配置。
-- `npm run build` 执行 vinext 构建。
-- `npm test` 依次执行构建、Worker/HTML 行为测试、Lightsail 适配器测试和 Playwright E2E。
-- `npm run test:lightsail` 与 `npm run test:e2e` 可用于单独定位对应测试层的问题。
+Node 检查覆盖领域、真实 HTTP、权限、并发领取、导入保护和文件数据库重启。Playwright 用真实前后端跑两类页面及异常恢复，覆盖 1365×768 桌面和 390×844 窄屏。其独立数据库为 `.local-data/minimal-e2e-v3.db`，每个浏览器用例清理该测试库，不能放入真实数据。截图和运行信息位于 `output/playwright/minimal-demo/`。
 
-自动测试通过不等于 feedback、live、实体手机、弱网或外部 Workshop/Game Portal 已通过业务验收；这些证据需要分别记录。
+macOS 浏览器测试默认使用本机 Chrome；CI 使用 Playwright Chromium。当前结果为 52 项 Node 检查、9 项浏览器用例和语法检查通过，另外验证生产候选容器和无 OTP 页面。自动化中的 Cognito 响应由测试替身提供，不发送邮件；真实收信与人工提供验证码的浏览器验证单独记录。详细覆盖、发现的问题、截图与待验证项见 [demo 验证报告](docs/demo-validation.md)。
 
-如需启动一个隔离的人工走查场景：
+## 设计依据
 
-```bash
-npm run acceptance:serve -- --scenario journey --port 4310
-```
-
-## 部署模式
-
-| 模式 | 当前边界 |
-| --- | --- |
-| 本地 | `lightsail:start` 在本机运行 Node + SQLite。 |
-| feedback | Docker Compose + Caddy + Node + 独立 SQLite volume。GitHub Actions 会先测试并构建镜像；只有 `main` 且仓库变量 `FEEDBACK_HOSTED_DEPLOY_ENABLED=true` 时才执行部署。 |
-| live / Self-hosted | 仓库提供独立的 Compose 和 Caddy 配置；部署方仍需负责实例、volume、PIN、域名、备份恢复和真实环境验收。 |
-
-feedback 的健康检查或镜像部署成功不等于 live 业务验收通过。
-
-## 项目状态与 Roadmap
-
-Football Workbench 当前是 `0.1.0` 的活动专用实现。当前代码覆盖 Agentic Football 单场活动的主要运营闭环，但仍是单 Event、单实例、SQLite 状态文档。
-
-以下是方向性规划，不是已实现能力或交付承诺：
-
-- 把 Agentic Football 特有的名称、资源和比赛流程抽象为可配置的活动对象、角色、阶段和工作流。
-- 支持彼此隔离的多个 Event；当前单 Event 已支持在 Admin 中归档并重置业务数据。
-- 进一步明确 Hosted 与 Self-hosted 的升级、导出、备份和数据保留边界。
-- 在面向更多活动类型前，继续完善身份与会话、细粒度权限、资源生命周期、隐私和可运维性。
-
-项目没有声称通过独立安全审计。生产部署必须按自身风险完成配置复核、备份恢复演练和真实环境验收。
-
-## 贡献与安全
-
-提交代码或文档前请阅读 [`CONTRIBUTING.md`](./CONTRIBUTING.md)。安全漏洞不要提交公开 Issue；请按 [`SECURITY.md`](./SECURITY.md) 中的私下报告路径处理。
-
-## License
-
-本项目按 [MIT License](./LICENSE) 发布。
+- [产品范围](AFC%20Workbench%20MVP%20Rebuild%20Spec%20v0.1.md)
+- [架构与领域模型](docs/architecture-and-domain.md)
+- [页面表现](docs/page-experience.md)与[静态布局稿](docs/page-layout.html)
+- [反馈验证闭环](docs/feedback-validation.md)
+- [领域词汇](CONTEXT.md)

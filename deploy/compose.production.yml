@@ -1,0 +1,30 @@
+# Overlay on the existing Lightsail Compose file, only after explicit release approval.
+# !override requires Compose >= 2.24.4; existing host was verified as 2.40.3.
+services:
+  app:
+    image: ${AFC_IMAGE:?Set AFC_IMAGE from release-manifest.json}
+    env_file: !override
+      - ${AFC_ENV_FILE:?Set absolute path to production env file}
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: "8787"
+      DATABASE_PATH: /data/minimal.db
+      PUBLIC_ORIGIN: https://afc.awscommunity.cn
+      COOKIE_SECURE: "true"
+      TRUST_PROXY: "true"
+    volumes: !override
+      - minimal-event-data:/data
+    user: "1000:1000"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 30s
+
+volumes:
+  minimal-event-data:
+    name: ${AFC_DATA_VOLUME:-agentic-football-minimal-data}
