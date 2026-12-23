@@ -1,17 +1,15 @@
 <!doctype html>
-<html lang="zh-CN">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#075b32" />
-    <title>Agentic Football 北京 MeetUp</title>
-    <link rel="stylesheet" href="/event-theme.css" />
-    <link rel="stylesheet" href="/styles.css" />
-    <link rel="stylesheet" href="/participant-theme.css" />
-    <link rel="stylesheet" href="/staff-theme.css" />
-  </head>
-  <body>
-    <div id="app" class="app-shell" aria-live="polite"></div>
-    <script type="module" src="/app.js"></script>
-  </body>
-</html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#0f3d2e"><title>我的活动资源 · Agentic Football</title><link rel="icon" href="/favicon.svg"><link rel="stylesheet" href="/styles.css"></head>
+<body class="participant-page"><a class="skip-link" href="#main">跳到主要内容</a><div class="shell participant-shell">
+<header class="brand-bar"><strong class="event-name">Agentic Football</strong><small>Workshop</small></header>
+<main id="main"><p class="demo-banner" hidden>本地演示 · 使用测试验证码，未发送邮件；资源入口为演示页面。</p>
+<section id="auth-panel" class="auth-card" hidden><div class="auth-copy"><h1>领取你的活动资源</h1><p id="auth-intro" class="hint intro">用邮箱登录，获取 Workshop 和 Player Portal 入口。</p></div>
+<div class="auth-fields">
+<p id="auth-message" class="message" role="status"></p>
+<form id="email-form" class="stack"><label for="email">邮箱</label><input id="email" name="email" type="email" autocomplete="email" required maxlength="254"><button id="send-otp" class="button primary">发送验证码</button></form>
+<div id="verify-panel" hidden><p class="hint">验证码对应邮箱：<strong id="challenge-email"></strong></p><button id="change-email" class="text-button" type="button">更换邮箱</button><p id="demo-code-hint" class="demo-code" hidden>测试验证码：<code id="demo-code"></code><span>未发送邮件，仅用于本地演示。</span></p>
+<form id="otp-form" class="stack"><label for="otp">邮件验证码</label><input id="otp" name="code" autocomplete="one-time-code" required maxlength="128"><button id="verify-otp" class="button primary">登录并领取资源</button></form><button id="resend-otp" class="text-button" type="button">重新发送</button></div>
+</div></section>
+<section id="participant-panel" hidden><div class="identity"><span id="participant-email"></span><button id="logout" class="text-button" type="button">退出</button></div><div class="participant-heading"><div><h1>我的活动资源</h1><p class="hint intro">先完成 Workshop，再进入 Player Portal。</p></div></div><div id="resources" aria-live="polite"></div><p class="footer-note">跑完一场人机对战后，请找工作人员确认。</p></section>
+<p id="boot-message" class="message" role="status">正在加载…</p><button id="boot-retry" class="button quiet" type="button" hidden>重试</button>
+</main></div><script type="module" src="/app.js"></script></body></html>
