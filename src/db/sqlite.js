@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { migrateV1, migrateV2 } from './migrate.js';
+import { migrateV1, migrateV2, migrateV3 } from './migrate.js';
 import { seedEvent } from './seed.js';
 
 const directory = dirname(fileURLToPath(import.meta.url));
@@ -15,11 +15,12 @@ export function openDatabase(filename = process.env.DATABASE_PATH || defaultData
   try {
     const existing = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").all();
     const version = db.prepare('PRAGMA user_version').get().user_version;
-    if (existing.length && ![1, 2, 3].includes(version)) {
+    if (existing.length && ![1, 2, 3, 4].includes(version)) {
       throw new Error('该数据库属于旧版本。请使用独立的最简版数据库；原数据未迁移或清理。');
     }
     if (existing.length && version === 1) migrateV1(db);
     if (existing.length && [1, 2].includes(version)) migrateV2(db);
+    if (existing.length && [1, 2, 3].includes(version)) migrateV3(db);
     db.exec(schema);
     seedEvent(db, eventConfig);
     return db;

@@ -29,13 +29,14 @@ CREATE TABLE IF NOT EXISTS teams (
 CREATE TABLE IF NOT EXISTS participants (
   id TEXT PRIMARY KEY,
   event_id TEXT NOT NULL REFERENCES events(id),
-  team_id TEXT NOT NULL UNIQUE,
+  team_id TEXT NOT NULL,
   email TEXT NOT NULL,
   completed_at TEXT,
   created_at TEXT NOT NULL,
   FOREIGN KEY(team_id, event_id) REFERENCES teams(id, event_id),
   UNIQUE(event_id, email)
 );
+CREATE INDEX IF NOT EXISTS idx_participants_team ON participants(event_id, team_id);
 CREATE TABLE IF NOT EXISTS resources (
   id TEXT PRIMARY KEY,
   event_id TEXT NOT NULL REFERENCES events(id),
@@ -49,4 +50,4 @@ CREATE TABLE IF NOT EXISTS resources (
   CHECK((team_id IS NULL AND assigned_at IS NULL) OR (team_id IS NOT NULL AND assigned_at IS NOT NULL)),
   UNIQUE(event_id, game_portal_code)
 );
-PRAGMA user_version = 3;
+PRAGMA user_version = 4;

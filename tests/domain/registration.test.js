@@ -21,10 +21,11 @@ test('V02 failed participant insert rolls back automatic team creation', t => {
   assert.throws(() => ensureParticipant(db, { eventId, email: 'a@example.test' }), /injected/);
   assert.equal(db.prepare('SELECT count(*) AS n FROM teams').get().n, 0);
 });
-test('V02 database rejects shared teams and cross-event associations', t => {
+test('V02 database allows shared team members and rejects cross-event associations', t => {
   const db = fixture(t);
   const p = ensureParticipant(db, { eventId, email: 'a@example.test' });
-  assert.throws(() => db.prepare('INSERT INTO participants (id,event_id,team_id,email,created_at) VALUES (?,?,?,?,?)').run('p2', eventId, p.teamId, 'b@example.test', 'now'), /UNIQUE/);
+  db.prepare('INSERT INTO participants (id,event_id,team_id,email,created_at) VALUES (?,?,?,?,?)').run('p2', eventId, p.teamId, 'b@example.test', 'now');
+  assert.equal(db.prepare('SELECT count(*) n FROM participants WHERE team_id = ?').get(p.teamId).n, 2);
   db.prepare('INSERT INTO events (id,name,tutorial_url,created_at) VALUES (?,?,?,?)').run('other', 'Other', '', 'now');
   db.prepare('INSERT INTO teams VALUES (?,?,?,?)').run('t-other', 'other', 'OTHER', 'now');
   assert.throws(() => db.prepare('UPDATE participants SET team_id = ? WHERE id = ?').run('t-other', p.id), /FOREIGN KEY/);

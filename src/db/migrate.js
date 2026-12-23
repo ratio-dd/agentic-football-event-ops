@@ -52,3 +52,19 @@ export function migrateV2(db) {
     db.exec('PRAGMA user_version = 3; COMMIT');
   } catch (error) { db.exec('ROLLBACK'); throw error; }
 }
+
+export function migrateV3(db) {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    db.exec(`CREATE TABLE participants_v4 (
+      id TEXT PRIMARY KEY, event_id TEXT NOT NULL REFERENCES events(id), team_id TEXT NOT NULL,
+      email TEXT NOT NULL, completed_at TEXT, created_at TEXT NOT NULL,
+      FOREIGN KEY(team_id, event_id) REFERENCES teams(id, event_id), UNIQUE(event_id, email));
+      INSERT INTO participants_v4 SELECT id, event_id, team_id, email, completed_at, created_at FROM participants;
+      DROP TABLE participants;
+      ALTER TABLE participants_v4 RENAME TO participants;
+      CREATE INDEX IF NOT EXISTS idx_participants_team ON participants(event_id, team_id);`);
+    if (db.prepare('PRAGMA foreign_key_check').all().length) throw new Error('参与者队伍关系升级校验失败，原数据已保留');
+    db.exec('PRAGMA user_version = 4; COMMIT');
+  } catch (error) { db.exec('ROLLBACK'); throw error; }
+}
