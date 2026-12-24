@@ -63,7 +63,11 @@ export function migrateV3(db) {
       INSERT INTO participants_v4 SELECT id, event_id, team_id, email, completed_at, created_at FROM participants;
       DROP TABLE participants;
       ALTER TABLE participants_v4 RENAME TO participants;
-      CREATE INDEX IF NOT EXISTS idx_participants_team ON participants(event_id, team_id);`);
+      CREATE INDEX IF NOT EXISTS idx_participants_team ON participants(event_id, team_id);
+      CREATE TABLE IF NOT EXISTS audit_log (
+        id TEXT PRIMARY KEY, event_id TEXT NOT NULL REFERENCES events(id), action TEXT NOT NULL,
+        team_id TEXT, detail TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS idx_audit_event_created ON audit_log(event_id, created_at);`);
     if (db.prepare('PRAGMA foreign_key_check').all().length) throw new Error('参与者队伍关系升级校验失败，原数据已保留');
     db.exec('PRAGMA user_version = 4; COMMIT');
   } catch (error) { db.exec('ROLLBACK'); throw error; }

@@ -22,7 +22,7 @@ export function ensureParticipant(db, { eventId, email: rawEmail }) {
     let participant = db.prepare('SELECT id FROM participants WHERE event_id = ? AND email = ?').get(eventId, email);
     if (!participant) {
       const now = new Date().toISOString(), teamId = randomUUID(), id = randomUUID();
-      db.prepare('INSERT INTO teams (id, event_id, code, created_at) VALUES (?, ?, ?, ?)').run(teamId, eventId, nextTeamCode(), now);
+      db.prepare('INSERT INTO teams (id, event_id, code, created_at) VALUES (?, ?, ?, ?)').run(teamId, eventId, nextTeamCode(db, eventId), now);
       db.prepare('INSERT INTO participants (id, event_id, team_id, email, created_at) VALUES (?, ?, ?, ?, ?)').run(id, eventId, teamId, email, now);
       participant = { id };
     }

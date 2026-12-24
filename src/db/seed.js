@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 export const DEFAULT_EVENT_ID = 'afc-workbench-mvp';
 
 export function seedEvent(db, { name = process.env.EVENT_NAME, tutorialUrl = process.env.TUTORIAL_URL } = {}) {
@@ -13,4 +12,10 @@ export function seedEvent(db, { name = process.env.EVENT_NAME, tutorialUrl = pro
   db.prepare('INSERT OR IGNORE INTO workshops (id, event_id, position) VALUES (?, ?, 1)').run(`${DEFAULT_EVENT_ID}:workshop-1`, DEFAULT_EVENT_ID);
   return DEFAULT_EVENT_ID;
 }
-export function nextTeamCode() { return `SOLO-${randomUUID().slice(0, 8).toUpperCase()}`; }
+export function nextTeamCode(db, eventId) {
+  const existing = new Set(db.prepare('SELECT code FROM teams WHERE event_id = ?').all(eventId).map(row => row.code));
+  let number = existing.size + 1;
+  let code = `T-${String(number).padStart(3, '0')}`;
+  while (existing.has(code)) { number += 1; code = `T-${String(number).padStart(3, '0')}`; }
+  return code;
+}

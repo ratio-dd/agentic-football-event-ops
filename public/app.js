@@ -1,4 +1,4 @@
-import { $, api, message, resourceCards, installCopy, loadConfig } from './shared.js';
+import { $, api, message, escapeHtml as esc, resourceCards, installCopy, loadConfig } from './shared.js';
 installCopy();
 let challenge = null, resendAt = 0, timer = null, busy = false, epoch = 0, authMode = null;
 function setBusy(value) {
@@ -19,9 +19,16 @@ function login(text = '') {
   $('#otp').value = ''; challenge = null; clearInterval(timer); setBusy(false);
   message($('#auth-message'), text, Boolean(text));
 }
+function showTeam(team) {
+  const members = team?.members || [];
+  $('#team-panel').hidden = !members.length;
+  $('#team-summary').textContent = members.length ? `队伍 ${team.code} · ${members.length} 人` : '';
+  $('#team-members').innerHTML = members.map(member => `<li>${esc(member.email)}</li>`).join('');
+}
 function showIdentity(view) {
   $('#auth-panel').hidden = true; $('#participant-panel').hidden = false;
   $('#participant-email').textContent = view.participant.email;
+  showTeam(view.team);
   clearInterval(timer);
 }
 function resourceState(text, label) {

@@ -50,4 +50,13 @@ CREATE TABLE IF NOT EXISTS resources (
   CHECK((team_id IS NULL AND assigned_at IS NULL) OR (team_id IS NOT NULL AND assigned_at IS NOT NULL)),
   UNIQUE(event_id, game_portal_code)
 );
+CREATE TABLE IF NOT EXISTS audit_log (
+  id TEXT PRIMARY KEY,
+  event_id TEXT NOT NULL REFERENCES events(id),
+  action TEXT NOT NULL,
+  team_id TEXT,
+  detail TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_audit_event_created ON audit_log(event_id, created_at);
 PRAGMA user_version = 4;

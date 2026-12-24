@@ -1,12 +1,13 @@
 import { participantById, setCompletion } from '../domain/participant.js';
 import { importResourcesCsv, resourceView, resourceInventory } from '../domain/resource.js';
 import { eventView, updateEventResources } from '../domain/event.js';
+import { listTeams, recentTeamAudit, moveTeamMembers, splitTeamMembers, dissolveTeam } from '../domain/team.js';
 export function adminState(db, eventId) {
   const event = eventView(db, eventId);
   const resources = new Map(db.prepare('SELECT * FROM resources WHERE event_id = ? AND team_id IS NOT NULL').all(eventId).map(row => [row.team_id, resourceView(row, event)]));
   const participants = db.prepare('SELECT id FROM participants WHERE event_id = ? ORDER BY created_at, id').all(eventId)
     .map(({ id }) => { const participant = participantById(db, eventId, id); return { ...participant, resource: resources.get(participant.teamId) || null }; });
-  return { event, inventory: resourceInventory(db, eventId), participants };
+  return { event, inventory: resourceInventory(db, eventId), participants, teams: listTeams(db, eventId), teamAudit: recentTeamAudit(db, eventId) };
 }
 export function adminRoutes({ db, eventId, sessions, request, method, pathname, body }) {
   if (!pathname.startsWith('/api/admin/')) return null;
@@ -19,5 +20,11 @@ export function adminRoutes({ db, eventId, sessions, request, method, pathname, 
     const participant = setCompletion(db, eventId, decodeURIComponent(completion[1]), body.completed);
     return { status: 200, data: { participant } };
   }
+  const move = pathname.match(/^\/api\/admin\/teams\/([^/]+)\/move$/);
+  if (method === 'POST' && move) return { status: 200, data: moveTeamMembers(db, eventId, decodeURIComponent(move[1]), body) };
+  const split = pathname.match(/^\/api\/admin\/teams\/([^/]+)\/split$/);
+  if (method === 'POST' && split) return { status: 200, data: splitTeamMembers(db, eventId, decodeURIComponent(split[1]), body) };
+  const dissolve = pathname.match(/^\/api\/admin\/teams\/([^/]+)\/dissolve$/);
+  if (method === 'POST' && dissolve) return { status: 200, data: dissolveTeam(db, eventId, decodeURIComponent(dissolve[1])) };
   return null;
 }
