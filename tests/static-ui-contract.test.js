@@ -1,13 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
-test('V10 minimal pages add team management and competition without reintroducing display', () => {
+test('V10 pages add team management, competition and a read-only public display', () => {
   const participant = readFileSync('public/index.html', 'utf8'), staff = readFileSync('public/admin.html', 'utf8');
-  for (const html of [participant, staff]) assert.doesNotMatch(html, /\/display|报名比赛/);
+  const displayHtml = readFileSync('public/display.html', 'utf8'), displayJs = readFileSync('public/display.js', 'utf8');
+  for (const html of [participant, staff, displayHtml]) assert.doesNotMatch(html, /报名比赛/);
   assert.doesNotMatch(participant, /name="password"|name="nickname"/);
   assert.match(participant, /team-panel/); assert.match(participant, /team-members/); assert.match(participant, /schedule-panel/);
   assert.match(staff, /type="file"/); assert.match(staff, /type="search"/); assert.match(staff, /team-panel/); assert.match(staff, /team-list/); assert.match(staff, /competition-panel/);
   assert.equal(existsSync('src/domain/team.js'), true); assert.equal(existsSync('src/domain/competition.js'), true);
-  for (const file of ['src/routes/display.js', 'public/display.html']) assert.equal(existsSync(file), false);
+  assert.equal(existsSync('src/routes/display.js'), true); assert.equal(existsSync('public/display.html'), true); assert.equal(existsSync('public/display.js'), true);
+  assert.doesNotMatch(displayHtml, /staff|admin/i); assert.doesNotMatch(displayJs, /\/api\/admin|Staff|保存赛果|退出/);
+  assert.match(displayJs, /\/api\/display/); assert.equal(existsSync('src/routes/display.js'), true);
   const shared = readFileSync('public/shared.js', 'utf8'); assert.match(shared, /Event Code/); assert.match(shared, /Team Code/);
 });
