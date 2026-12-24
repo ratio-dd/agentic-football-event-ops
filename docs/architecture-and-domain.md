@@ -8,6 +8,8 @@
 
 `POST /api/auth/email` 仅在 email 模式开放；OTP 模式只接受 provider 返回的已验证邮箱，不允许该接口绕过验证。领域接口 `ensureParticipant({ eventId, email })` 只维护邮箱与资源关系，由路由按当前入口模式决定邮箱来源。以下 OTP 验证职责只适用于 Cognito 模式。
 
+2026-12-24 更新（v4）：在 MVP 上恢复 Staff 组队与资源分配。参与者登录仍自动创建单人队并领取资源；Staff 可把成员移入其他队伍、拆分为新队或拆为单人队。合并时目标队保留自己的资源，被清空的源队 Team Code 释放回库存；目标无资源时随后领取可用资源。拆分时原队保留资源，新队自动领取可用资源。组队操作写入 `audit_log`。赛事、积分与大屏仍未恢复。
+
 功能范围以[产品设计](../AFC%20Workbench%20MVP%20Rebuild%20Spec%20v0.1.md)为准，术语见[领域词汇](../CONTEXT.md)。已确认保留本地 Team，一人自动创建一队。以下模块划分、字段、接口及运行方式作为后续设计依据。
 
 推进顺序：架构与领域模型审阅 → 页面表现与交互审阅 → 根据两者设计反馈验证闭环 → 实现 demo。前三步已通过，本地 demo 已按此实现。
@@ -40,11 +42,12 @@ demo 按单 Node 进程、单 SQLite 文件运行。SQLite 保存业务数据；
 | Module | 少量对外 Interface | 内部负责的事情 |
 | --- | --- | --- |
 | 认证 | 请求 OTP、验证 OTP、工作人员登录、读取与结束 Session | 邮箱验证、验证码挑战状态、失效与重试限制、Cookie、角色判断 |
-| 参与者 | 按已验证邮箱取得或创建参与者、设置完成标记 | 邮箱规范化、一人一队、Participant 与 Team 一起创建、完成标记保存 |
+| 参与者 | 按已验证邮箱取得或创建参与者、设置完成标记 | 邮箱规范化、首次登录创建单人队、Participant 与 Team 一起创建、完成标记保存 |
 | 资源 | 导入资源、为 Team 取得或分配资源 | CSV 校验、重复资源检查、已分配资源保护、并发领取与重复调用 |
-| 页面数据查询 | 当前参与者视图、工作人员列表 | 拼装所需字段，不在查询时创建队伍、发放资源或推断外部进度 |
+| 队伍 | 移动成员、拆分新队、拆为单人队、列出队伍与组队记录 | 成员归属校验、目标保留资源、清空队伍释放资源、新队领取资源、事务与审计 |
+| 页面数据查询 | 当前参与者视图、工作人员列表与队伍 | 拼装所需字段，不在查询时创建队伍、发放资源或推断外部进度 |
 
-这些 Module 留在现有 `src/auth`、`src/domain` 和 `src/routes` 中，不增加分层目录。Team 的自动创建由参与者 Module 内部完成，无独立的建队、加人、合并 Interface。
+这些 Module 留在现有 `src/auth`、`src/domain` 和 `src/routes` 中，不增加分层目录。首次登录的 Team 创建由参与者 Module 内部完成；Staff 组队操作由 `src/domain/team.js` 负责。
 
 HTTP 路由检查身份并调用对应 Interface。当前 Event 来自服务端活动配置；邮箱和 Team 身份来自服务端认证结果与 Session，不采用浏览器传入的任意邮箱或 Team ID 作为资源所有权依据。
 
@@ -75,35 +78,37 @@ erDiagram
   Event ||--o{ Resource : 准备
   Event ||--|{ Workshop : 配置
   Workshop ||--o{ Resource : 对应
-  Participant ||--|| Team : 独占
+  Team ||--|{ Participant : 包含
   Team |o--o| Resource : 领取
 ```
 
-- 一个 Participant 恰好对应一个本地 Team；一个 Team 恰好属于一个 Participant。
-- 一个 Team 最多领取一份 Resource；一份 Resource 最多分配给一个 Team。
-- 一份 Resource 必须对应一个 Workshop 入口；一个入口可被多份资源复用。参与者自动领取时一并得到已绑定的入口，不自行选择或重新配对。
+- 一个 Participant 必须属于一个本地 Team；一个 Team 可包含一名或多名 Participant。
+- 一个 Team 最多领取一份 Resource；一份 Resource 最多分配给一个 Team；同队成员共用这份资源的 Team Code 与 Workshop 入口。
+- 一份 Resource 必须对应一个 Workshop 入口；一个入口可被多份资源复用。参与者登录自动领取时一并得到已绑定的入口，不自行选择或重新配对。
 - 导入但未发放的 Resource 可以没有 Team；资源用完时，新 Participant 与 Team 可以暂时没有 Resource。
 - 三者必须属于同一 Event。MVP 只操作当前活动，不提供活动切换与管理功能。
+- Staff 可移动成员、拆分为新队或拆为单人队；每次操作在事务内更新成员、资源与 `audit_log`。
 
 关联继续以 `participants.team_id` 和 `resources.team_id` 为准，不增加反向的成员列表或重复资源关联字段。
 
 ### 字段建议
 
-以下描述业务字段，沿用已有命名。本地 demo 使用独立数据库；最简 v1/v2 库可升级到 v3，原 event-ops 旧库仍不迁移。v2 的公共 Workshop 配置成为 Workshop 1，所有已有 Code 关联该入口；身份、Team、分配和完成信息保留。
+以下描述业务字段，沿用已有命名。本地 demo 使用独立数据库；最简 v1/v2/v3 库可升级到 v4，原 event-ops 旧库仍不迁移。v2 的公共 Workshop 配置成为 Workshop 1，所有已有 Code 关联该入口；v3 升级到 v4 时允许参与者共享 Team 并新增 `audit_log`，身份、Team、分配和完成信息保留。
 
 | 对象 | 字段 | 说明 |
 | --- | --- | --- |
 | Event | `id`、`name`、`tutorial_url`、`game_portal_url`、`created_at` | Player Portal 与可选教程由后台维护；教程不受重启覆盖 |
 | Workshop | `id`、`event_id`、`position`、`url`、`code` | 按 CSV 链接自动创建/复用入口，Event Code 可在后台补填 |
-| Participant | `id`、`event_id`、`email`、`team_id`、`completed_at`、`created_at` | 邮箱来自成功认证；完成情况记录在人身上 |
-| Team | `id`、`event_id`、`code`、`created_at` | 保留自动创建与本地编号，不管理成员变更或赛事状态 |
-| Resource | `id`、`event_id`、`game_portal_code`、`workshop_id`、`team_id`、`assigned_at`、`created_at` | 个人独占 Team Code 及固定 Workshop 绑定；未分配时 `team_id` 与 `assigned_at` 为空 |
+| Participant | `id`、`event_id`、`email`、`team_id`、`completed_at`、`created_at` | 邮箱来自成功认证；必须属于一个 Team；完成情况记录在人身上 |
+| Team | `id`、`event_id`、`code`、`created_at` | 本地队伍；登录时自动创建单人队，Staff 可调整成员；`code` 是本地编号 |
+| Resource | `id`、`event_id`、`game_portal_code`、`workshop_id`、`team_id`、`assigned_at`、`created_at` | Team 独占 Team Code 及固定 Workshop 绑定，同队成员共用；未分配时 `team_id` 与 `assigned_at` 为空 |
+| Audit | `id`、`event_id`、`action`、`team_id`、`detail`、`created_at` | 记录组队移动、合并、拆分与解散 |
 
 `Team.code` 是沿用的本地编号，可用于内部定位，不是进入游戏的凭据。`Resource.game_portal_code` 才是页面上展示的 **Team Code**。页面不要求用户理解这两套编号。
 
 `completed_at` 为空表示尚未由工作人员确认；有时间值表示已确认。取消勾选时清空，不再另存一个 `completed` 状态。
 
-原有 Team 的 `status`、`voided_at` 以及停用字段，可以在过渡时保留，不要求为清理字段单独大改数据库。新逻辑不再写入 `VOID`、执行合并或依赖赛事字段；新参与者不保存密码或要求昵称。
+旧版 Team 的 `status`、`voided_at` 以及停用字段不在当前 MVP 中恢复；新参与者不保存密码或要求昵称。赛事字段与流程在后续模块另行设计。
 
 ### 资源入口规则
 
@@ -116,11 +121,12 @@ Event 保存公共 Player Portal URL。每个 Workshop 入口保存 URL 与可�
 ### 必须保持的约束
 
 1. `UNIQUE(event_id, email)`：同一活动内，一个规范化邮箱只对应一个参与者；沿用去首尾空格和小写规则，不额外合并邮箱别名。
-2. `participants.team_id NOT NULL UNIQUE`：每人必须有队，且不能共享本地 Team。Participant 与 Team 在同一事务中创建。
+2. `participants.team_id NOT NULL`：每人必须属于一个 Team，但多名参与者可以共享同一 Team；Participant 与 Team 首次登录在同一事务中创建。
 3. `resources.team_id UNIQUE` 且允许空：一个 Team 最多占有一份资源。跨 Event 关联在领域操作中拒绝，并保留外键约束。
 4. 同一活动的 Team Code 唯一；相同 Code + 相同 Workshop 跳过，相同 Code + 不同 Workshop 整批拒绝；`workshop_id,event_id` 外键防止跨活动绑定。
 5. `team_id` 与 `assigned_at` 同时为空或同时有值；“可用/已分配”由关联推导，不另存资源状态。
-6. 登出、重新登录或完成确认都不释放资源；本版无手动转移、撤回与回收流程。
+6. 登出、重新登录或完成确认都不释放资源；组队移动/拆分/解散按规则保留目标资源或把多余 Team Code 释放回库存，不提供单独换码、撤回或回收单份资源的界面。
+7. 组队动作原子更新成员、资源与审计记录，任一步失败全部回滚。
 
 ## 4. 三条核心写入流程
 
@@ -190,9 +196,9 @@ CSV 两列 `workshop_url,team_code`，每行直接给出绑定关系，不选择
 | `src/server.js`、`src/db/sqlite.js`、`src/auth/session.js` | 保留基础结构，补齐异步认证、Session 有效期与 HTTPS Cookie 配置 |
 | `src/domain/participant.js` | 保留邮箱规范化和 Participant/Team 同事务创建；改为验证后取得或创建，补完成标记 |
 | `src/domain/resource.js` | 保留 CSV 解析、事务与一队一份资源的约束；改为自动领取，扩展入口字段 |
-| `src/domain/team.js` | 当前只有合并逻辑，删除该文件；保留数据库 Team 实体与参与者 Module 中的自动建队 |
-| `src/domain/competition.js`、`match.js`、`tournament-presets.js` | 删除赛事实现 |
-| `src/routes/auth.js`、`participant.js`、`admin.js` | 按上表精简查询与写入，移除合并、手动分配/撤回和赛事接口 |
+| `src/domain/team.js` | 按 v4 模型重新实现：Staff 移动成员、拆分、拆为单人队、资源保留/释放与审计 |
+| `src/domain/competition.js`、`match.js`、`tournament-presets.js` | 赛事实现仍不恢复，后续作为可选模块重新开发 |
+| `src/routes/auth.js`、`participant.js`、`admin.js` | 保留认证、参与者资源与 Staff 组队接口；手动分配/撤回和赛事接口尚未恢复 |
 | `src/routes/display.js`、`public/display.html`、`public/display.js` | 删除大屏路由、页面、脚本与各处导航入口 |
 | `public/index.html`、`app.js`、`admin.html`、`admin.js`、资源导入页面与脚本 | 复用样式与基础交互；按已确认的页面表现调整 |
 | 测试与 `package.json` 检查脚本 | 后续同步移除已删功能的引用；保留现有测试工具，验证内容见反馈验证闭环 |
@@ -215,10 +221,11 @@ CSV 两列 `workshop_url,team_code`，每行直接给出绑定关系，不选择
 
 ## 8. 已确认的设计取舍
 
-保留 Team、一人一队以及以下设计取舍已由用户确认：
+保留 Team、首次登录自动建单人队以及以下设计取舍已由用户确认：
 
 1. “身份与队伍创建”和“资源领取”分为两个短事务，库存为空时仍完成登录。
 2. OTP 交给外部服务，工作人员沿用密码登录；demo 单进程运行，重启后重新登录。
-3. 完成标记属于 Participant，教程与公共 Player Portal 属于 Event，Resource 保存个人 Team Code 及 Workshop 关联。
+3. 完成标记属于 Participant，教程与公共 Player Portal 属于 Event，Resource 保存队伍共用的 Team Code 及 Workshop 关联。
+4. Staff 合并队伍时目标队保留自己的资源，其余被清空队伍的 Team Code 释放回库存；拆分新队从库存领取资源；组队动作保留审计记录。
 
 页面表现与反馈验证闭环已确认。本地 demo 的实现与检查结果见验证报告，真实邮件和外部活动流程待验证。

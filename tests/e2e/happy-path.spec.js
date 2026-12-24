@@ -9,7 +9,7 @@ function csv(base, count = 2, longCode = false) {
 test.beforeEach(() => {
   // Only the dedicated E2E database is reset. No application reset endpoint exists.
   const db = openDatabase('.local-data/minimal-e2e-v3.db');
-  db.exec("BEGIN IMMEDIATE; DELETE FROM resources; DELETE FROM participants; DELETE FROM teams; DELETE FROM workshops WHERE position > 1; UPDATE workshops SET url = '', code = ''; UPDATE events SET game_portal_url = '', tutorial_url = ''; COMMIT"); db.close();
+  db.exec("BEGIN IMMEDIATE; DELETE FROM audit_log; DELETE FROM resources; DELETE FROM participants; DELETE FROM teams; DELETE FROM workshops WHERE position > 1; UPDATE workshops SET url = '', code = ''; UPDATE events SET game_portal_url = '', tutorial_url = ''; COMMIT"); db.close();
 });
 async function staffLogin(page) {
   await page.goto('/admin'); await page.getByLabel('密码', { exact: true }).fill('admin-password');
@@ -298,4 +298,41 @@ test('Shared settings save/retry, pending edits, one inventory and activity-path
     await user.reload(); await expect(user.locator('#tutorial')).toHaveCount(0);
     await expect(user.locator('#resources .resource-card')).toHaveCount(2);
   } finally { await adminContext.close(); await userContext.close(); }
+});
+
+test('staff merges and splits teams while participant sees teammates and shared resource', async ({ browser, baseURL }, testInfo) => {
+  const s = await setup(browser, baseURL, 3);
+  const secondContext = await browser.newContext({ baseURL }); const second = await secondContext.newPage();
+  try {
+    await participantLogin(s.user, 'a@example.test');
+    await participantLogin(second, 'b@example.test');
+    await s.admin.locator('#refresh').click(); await expect(s.admin.locator('#refresh')).toBeEnabled();
+    await s.admin.locator('#toggle-teams').click();
+    const cards = s.admin.locator('[data-team-card]');
+    await expect(cards).toHaveCount(2);
+    const cardA = cards.filter({ hasText: 'a@example.test' }), cardB = cards.filter({ hasText: 'b@example.test' });
+    const teamAId = await cardA.getAttribute('data-team-card');
+    await cardB.locator('[data-team-member]').check();
+    await cardB.locator('[data-team-target]').selectOption(teamAId);
+    s.admin.once('dialog', dialog => dialog.accept());
+    await cardB.locator('[data-team-action="move"]').click();
+    await expect(s.admin.locator('#team-message')).toContainText('已移入');
+    await expect(s.admin.locator('#team-message')).toContainText('释放回库存');
+    await expect(s.admin.locator('[data-team-card]')).toHaveCount(1);
+    await expect(s.admin.locator('[data-team-card] header')).toContainText('2 人');
+    await expect(s.admin.locator('#team-audit li').first()).toContainText('移动 1 人到');
+    await second.reload();
+    await expect(second.locator('#team-panel')).toBeVisible();
+    await expect(second.locator('#team-summary')).toContainText('2 人');
+    await expect(second.locator('#team-members')).toContainText('a@example.test');
+    await expect(second.locator('#team-members')).toContainText('b@example.test');
+    await expect(second.locator('#resources')).toContainText('TEAM-01');
+    const card = s.admin.locator('[data-team-card]');
+    await card.locator('[data-team-member]').nth(1).check();
+    s.admin.once('dialog', dialog => dialog.accept());
+    await card.locator('[data-team-action="split"]').click();
+    await expect(s.admin.locator('#team-message')).toContainText('已创建新队伍');
+    await expect(s.admin.locator('[data-team-card]')).toHaveCount(2);
+    await evidence(s.admin, testInfo, 'team-management-mobile', 'staff');
+  } finally { await secondContext.close(); await s.close(); }
 });

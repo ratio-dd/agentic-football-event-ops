@@ -81,21 +81,25 @@ export function importResourcesCsv(db, eventId, csv) {
     db.exec('COMMIT'); return result;
   } catch (error) { db.exec('ROLLBACK'); throw error; }
 }
+export function claimResourceWithinTransaction(db, eventId, teamId) {
+  if (!db.prepare('SELECT id FROM teams WHERE id = ? AND event_id = ?').get(teamId, eventId)) throw new NotFoundError('未找到个人队伍');
+  let resource = resourceForTeam(db, eventId, teamId);
+  if (!resource && eventView(db, eventId).resourcesReady) {
+    const available = db.prepare(`SELECT r.id FROM resources r JOIN workshops w ON w.id = r.workshop_id AND w.event_id = r.event_id
+      WHERE r.event_id = ? AND r.team_id IS NULL AND w.url <> '' ORDER BY r.created_at, r.rowid LIMIT 1`).get(eventId);
+    if (available) {
+      const updated = db.prepare('UPDATE resources SET team_id = ?, assigned_at = ? WHERE id = ? AND team_id IS NULL')
+        .run(teamId, new Date().toISOString(), available.id);
+      if (updated.changes !== 1) throw new ConflictError('资源正在分配，请重试');
+      resource = resourceForTeam(db, eventId, teamId);
+    }
+  }
+  return resource;
+}
 export function claimResource(db, eventId, teamId) {
   db.exec('BEGIN IMMEDIATE');
   try {
-    if (!db.prepare('SELECT id FROM teams WHERE id = ? AND event_id = ?').get(teamId, eventId)) throw new NotFoundError('未找到个人队伍');
-    let resource = resourceForTeam(db, eventId, teamId);
-    if (!resource && eventView(db, eventId).resourcesReady) {
-      const available = db.prepare(`SELECT r.id FROM resources r JOIN workshops w ON w.id = r.workshop_id AND w.event_id = r.event_id
-        WHERE r.event_id = ? AND r.team_id IS NULL AND w.url <> '' ORDER BY r.created_at, r.rowid LIMIT 1`).get(eventId);
-      if (available) {
-        const updated = db.prepare('UPDATE resources SET team_id = ?, assigned_at = ? WHERE id = ? AND team_id IS NULL')
-          .run(teamId, new Date().toISOString(), available.id);
-        if (updated.changes !== 1) throw new ConflictError('资源正在分配，请重试');
-        resource = resourceForTeam(db, eventId, teamId);
-      }
-    }
+    const resource = claimResourceWithinTransaction(db, eventId, teamId);
     db.exec('COMMIT'); return resource;
   } catch (error) { db.exec('ROLLBACK'); throw error; }
 }

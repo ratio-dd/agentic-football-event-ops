@@ -1,6 +1,6 @@
 import { $, api, message, escapeHtml as esc, resourceCards, installCopy, loadConfig } from './shared.js';
 installCopy();
-let participants = [], loaded = false, loading = false, listError = false, epoch = 0;
+let participants = [], teams = [], teamAudit = [], loaded = false, loading = false, listError = false, epoch = 0;
 let settingsDirty = false, settingsRevision = 0, refreshRun = 0;
 const editedSettings = new Set();
 const expanded = new Set(), pending = new Map(), notices = new Map(), revisions = new Map();
@@ -16,8 +16,10 @@ function renderWorkshopSettings(workshops) {
 function showLogin(text = '') {
   epoch++;
   $('#admin-auth').hidden = false; $('#admin-workbench').hidden = true;
-  participants = []; loaded = false; listError = false; expanded.clear(); pending.clear(); notices.clear();
+  participants = []; teams = []; teamAudit = []; loaded = false; listError = false; expanded.clear(); pending.clear(); notices.clear();
   $('#participants').replaceChildren(); $('#resource-file').value = ''; message($('#import-message'));
+  $('#team-list').replaceChildren(); $('#team-audit').replaceChildren(); message($('#team-message'));
+  $('#team-panel').hidden = true; $('#toggle-teams').setAttribute('aria-expanded', 'false'); $('#toggle-teams').textContent = '组队管理';
   $('#settings-form').reset(); settingsDirty = false; settingsRevision++; refreshRun++;
   editedSettings.clear();
   $('#workshop-settings').replaceChildren();
@@ -36,7 +38,7 @@ function render() {
   const focusType = focused?.dataset.complete ? 'complete' : 'details';
   const query = $('#email-search').value.trim().toLowerCase();
   const visible = participants.filter(person => person.email.includes(query));
-  $('#participants').innerHTML = visible.map(person => `<tr class="participant-row" data-id="${esc(person.id)}"><td class="email">${esc(person.email)}</td><td class="resource-cell">${person.resource ? `<code>${esc(person.resource.gamePortalCode)}</code><a class="resource-workshop" href="${esc(person.resource.workshopUrl)}" target="_blank" rel="noopener noreferrer">Workshop 链接 ↗</a><button type="button" class="text-button" data-details="${esc(person.id)}" aria-expanded="${expanded.has(person.id)}" aria-controls="detail-${esc(person.id)}">${expanded.has(person.id) ? '收起' : '查看'}</button>` : '<span class="hint">暂未分配</span>'}</td><td class="completion-cell">${completionContent(person)}</td></tr>${person.resource && expanded.has(person.id) ? `<tr id="detail-${esc(person.id)}"><td colspan="3" class="resource-detail"><div class="detail-cards">${resourceCards(person.resource)}</div></td></tr>` : ''}`).join('');
+  $('#participants').innerHTML = visible.map(person => `<tr class="participant-row" data-id="${esc(person.id)}"><td class="email">${esc(person.email)}<small class="team-code">${esc(teams.find(team => team.id === person.teamId)?.code || '')}</small></td><td class="resource-cell">${person.resource ? `<code>${esc(person.resource.gamePortalCode)}</code><a class="resource-workshop" href="${esc(person.resource.workshopUrl)}" target="_blank" rel="noopener noreferrer">Workshop 链接 ↗</a><button type="button" class="text-button" data-details="${esc(person.id)}" aria-expanded="${expanded.has(person.id)}" aria-controls="detail-${esc(person.id)}">${expanded.has(person.id) ? '收起' : '查看'}</button>` : '<span class="hint">暂未分配</span>'}</td><td class="completion-cell">${completionContent(person)}</td></tr>${person.resource && expanded.has(person.id) ? `<tr id="detail-${esc(person.id)}"><td colspan="3" class="resource-detail"><div class="detail-cards">${resourceCards(person.resource)}</div></td></tr>` : ''}`).join('');
   $('#participants-table').hidden = !visible.length;
   if (loaded && !listError) message($('#list-message'), visible.length ? '' : participants.length ? '没有找到匹配的邮箱' : '还没有参与者登录');
   $('#clear-search').hidden = !loaded || !query || Boolean(visible.length);
@@ -52,6 +54,16 @@ function updateCompletionCell(id) {
   cell.querySelector('label span').textContent = saving ? '保存中…' : checked ? '已完成' : '未完成';
   const notice = notices.get(id);
   message(cell.querySelector('.row-message'), !person.resource ? '领取资源后可确认' : notice?.text || '', Boolean(notice?.error));
+}
+function renderTeams() {
+  const teamList = $('#team-list'), auditList = $('#team-audit');
+  teamList.innerHTML = teams.map(team => {
+    const options = teams.filter(other => other.id !== team.id)
+      .map(other => `<option value="${esc(other.id)}">${esc(other.code)}（${other.members.length} 人）</option>`).join('');
+    const members = team.members.map(member => `<li><label class="team-member"><input type="checkbox" data-team-member value="${esc(member.id)}"><span>${esc(member.email)}</span></label></li>`).join('');
+    return `<article class="team-manage-card" data-team-card="${esc(team.id)}"><header><h3>队伍 ${esc(team.code)}<small>${team.members.length} 人</small></h3><span>${team.resource ? `Team Code <code>${esc(team.resource.gamePortalCode)}</code>` : '暂无资源'}</span></header><ul>${members}</ul><div class="team-actions"><select data-team-target aria-label="选择 ${esc(team.code)} 并入的目标队伍" ${options ? '' : 'disabled'}>${options || '<option value="">没有其他队伍</option>'}</select><button type="button" class="button quiet" data-team-action="move" ${options ? '' : 'disabled'}>移入所选队伍</button><button type="button" class="button quiet" data-team-action="split">所选拆为新队</button><button type="button" class="button quiet" data-team-action="dissolve" ${team.members.length > 1 ? '' : 'disabled'}>拆为单人队</button></div></article>`;
+  }).join('') || '<p class="hint">还没有队伍。</p>';
+  auditList.innerHTML = teamAudit.length ? teamAudit.map(entry => `<li><time>${esc(new Date(entry.createdAt).toLocaleString('zh-CN', { hour12: false }))}</time><span>${esc(entry.detail)}</span></li>`).join('') : '<li class="hint">暂无组队记录</li>';
 }
 async function refresh() {
   const run = ++refreshRun, settingsVersion = settingsRevision; loading = true; $('#refresh').disabled = true; $('#list-retry').hidden = true;
@@ -74,7 +86,8 @@ async function refresh() {
     }
     // Do not replace a row's in-flight value with a snapshot taken before its save.
     participants = state.participants.map(person => pending.has(person.id) || revisions.get(person.id) !== snapshotRevisions.get(person.id) ? participants.find(p => p.id === person.id) || person : person);
-    loaded = true; listError = false; showWorkbench(); render();
+    teams = state.teams || []; teamAudit = state.teamAudit || [];
+    loaded = true; listError = false; showWorkbench(); render(); renderTeams();
   } catch (error) {
     if (started !== epoch || run !== refreshRun) return;
     if (error.status === 401 || error.status === 403) showLogin('登录已过期，请重新进入后台');
@@ -121,6 +134,46 @@ $('#participants').addEventListener('change', async event => {
     pending.delete(id); revisions.set(id, (revisions.get(id) || 0) + 1); updateCompletionCell(id);
     if (restoreFocus && document.activeElement === document.body) document.querySelector(`[data-complete="${CSS.escape(id)}"]`)?.focus();
   }
+});
+$('#toggle-teams').addEventListener('click', () => {
+  const open = $('#team-panel').hidden; $('#team-panel').hidden = !open;
+  $('#toggle-teams').setAttribute('aria-expanded', String(open)); $('#toggle-teams').textContent = open ? '收起组队' : '组队管理';
+});
+$('#team-list').addEventListener('click', async event => {
+  const button = event.target.closest('[data-team-action]'); if (!button) return;
+  const card = button.closest('[data-team-card]'); if (!card) return;
+  const team = teams.find(item => item.id === card.dataset.teamCard); if (!team) return;
+  const selected = [...card.querySelectorAll('[data-team-member]:checked')].map(input => input.value);
+  if (!selected.length) { message($('#team-message'), '请先勾选至少一名成员', true); return; }
+  const action = button.dataset.teamAction;
+  let confirmation = '', request = null, describe = null;
+  if (action === 'move') {
+    const targetId = card.querySelector('[data-team-target]').value;
+    const target = teams.find(item => item.id === targetId);
+    if (!target) { message($('#team-message'), '请选择目标队伍', true); return; }
+    confirmation = `确认将 ${selected.length} 名成员从 ${team.code} 移入 ${target.code}？\n目标队伍保留自己的 Team Code；如果原队伍被清空，其 Team Code 会释放回库存，成员改用目标队伍的资源。`;
+    request = () => api(`/api/admin/teams/${encodeURIComponent(team.id)}/move`, { memberIds: selected, targetTeamId: target.id });
+    describe = result => [`已移入 ${target.code}。`, result.releasedCode ? `Team Code ${result.releasedCode} 已释放回库存。` : '', result.targetClaimedCode ? `目标队伍领取了 Team Code ${result.targetClaimedCode}。` : ''].filter(Boolean).join('');
+  } else if (action === 'split') {
+    confirmation = `确认将 ${selected.length} 名成员从 ${team.code} 拆为新队伍？\n原队伍保留自己的 Team Code；新队伍会从库存自动领取一份资源（如有）。`;
+    request = () => api(`/api/admin/teams/${encodeURIComponent(team.id)}/split`, { memberIds: selected });
+    describe = result => `已创建新队伍 ${result.newTeam.code}。${result.claimedCode ? `领取了 Team Code ${result.claimedCode}。` : '库存暂无可领取的 Team Code。'}`;
+  } else if (action === 'dissolve') {
+    confirmation = `确认将 ${team.code} 拆为单人队？\n保留 1 名成员与原队伍资源，其余成员各自新建单人队伍并尝试从库存领取资源。`;
+    request = () => api(`/api/admin/teams/${encodeURIComponent(team.id)}/dissolve`, {});
+    describe = result => `已拆为单人队：保留 ${result.keptTeam.code}，新建 ${result.newTeams.length} 支队伍，领取 ${result.claimedCount} 份资源。`;
+  }
+  if (!request || !window.confirm(confirmation)) return;
+  const controls = [...card.querySelectorAll('button, select, input')];
+  controls.forEach(control => { control.disabled = true; }); message($('#team-message'), '正在保存…');
+  try {
+    const result = await request();
+    await refresh();
+    message($('#team-message'), describe(result));
+  } catch (error) {
+    if (error.status === 401 || error.status === 403) showLogin('登录已过期，请重新进入后台');
+    else message($('#team-message'), error.message, true);
+  } finally { if (card.isConnected) controls.forEach(control => { control.disabled = false; }); }
 });
 $('#toggle-import').addEventListener('click', () => {
   const open = $('#import-panel').hidden; $('#import-panel').hidden = !open;

@@ -1,8 +1,8 @@
 # AFC Workbench
 
-参与者用邮箱登录后自动领取一份 Workshop 与 Player Portal 资源；工作人员导入资源、按邮箱找人并确认完成。保留 `Participant → Team → Resource`，每人自动创建一个 Team。
+参与者用邮箱登录后自动领取一份 Workshop 与 Player Portal 资源；工作人员可以管理队伍、导入资源、按邮箱找人并确认完成。模型保留 `Participant → Team → Resource`，登录时先创建单人 Team，工作人员可把成员合并到其他队伍、拆分或拆为单人队。
 
-本仓库当前 `main` 实现这个 MVP 精简版。旧版完整工作台（组队、赛事、大屏等）已归档在标签 `legacy/full-workbench-v0.1.0`；这些能力后续基于 MVP 重新开发为可选模块，当前未实现。产品方向与待讨论问题见 GitHub Issue #3。
+本仓库当前 `main` 已恢复“组队与资源分配”模块。旧版完整工作台中的赛事、积分、大屏等仍在标签 `legacy/full-workbench-v0.1.0` 中，后续基于 MVP 重新开发为可选模块；产品方向与待讨论问题见 GitHub Issue #3。
 
 架构、页面和反馈验证闭环均已确认。现在提供三种显式模式：`AUTH_MODE=email` 填写邮箱直接领取、`cognito` 真实邮件 OTP，以及只用于本地的测试 OTP demo。2026-10-14 已获授权将 email 模式部署到现有 Lightsail，[线上网站](https://afc.awscommunity.cn/2026-autumn-events) 与[工作人员后台](https://afc.awscommunity.cn/2026-autumn-events/staff)继续使用原 UG 域名；旧数据保留。
 
@@ -73,6 +73,16 @@ CSV 每行填写完整 Workshop URL 与对应 Team Code，同一链接可重复�
 
 教程属于活动，在后台“活动配置 → 补充教程 URL（可选）”维护。参与者页面顺序为 Workshop → 补充教程 → Player Portal，教程在新标签页打开；留空不显示，保存后刷新参与者页面生效。链接可稍后填写，重启不会覆盖。`TUTORIAL_URL` 仅用于首次建库的初始值。
 
+## 组队与资源分配
+
+工作人员后台“组队管理”可查看每支队伍、成员与共用资源，并执行：
+
+- 选定成员移入其他队伍：目标队伍保留自己的 Team Code；源队伍被清空时，其 Team Code 释放回库存，目标没有资源时会在释放后领取一份可用资源。
+- 选定成员拆为新队伍：原队伍保留自己的资源，新队伍自动领取一份可用资源（库存为空则暂不分配）。
+- 整队拆为单人队：保留最早成员与原队伍资源，其他成员各自新建单人队伍并领取可用资源。
+
+参与者页面显示自己的队伍编号、同队成员邮箱及共用资源。合并、拆分、移动与解散动作写入 `audit_log`，工作人员后台显示最近组队记录。该规则只影响本地队伍与资源归属，不涉及赛事、积分或大屏。
+
 ## 当前接口
 
 | 接口 | 用途 |
@@ -85,14 +95,17 @@ CSV 每行填写完整 Workshop URL 与对应 Team Code，同一链接可重复�
 | `POST /api/auth/logout` | 退出并撤销会话 |
 | `GET /api/me` | 只读当前身份和个人资源 |
 | `POST /api/me/resource` | 重新取回或领取自己的资源，可重复调用 |
-| `GET /api/admin/state` | 工作人员查看活动配置、统一库存和名单 |
+| `GET /api/admin/state` | 工作人员查看活动配置、统一库存、名单、队伍与最近组队记录 |
 | `POST /api/admin/event` | 工作人员原子保存 `workshops` 列表与公共 `gamePortalUrl` |
 | `POST /api/admin/resources/import` | 提交 `csv` 和所选 `workshopId`，整批导入绑定资源 |
 | `POST /api/admin/participants/:id/completion` | 设置明确的 `completed: true/false` |
+| `POST /api/admin/teams/:id/move` | 把所选成员移入目标队伍，按规则保留或释放资源 |
+| `POST /api/admin/teams/:id/split` | 把所选成员拆为新队伍并尝试领取资源 |
+| `POST /api/admin/teams/:id/dissolve` | 把多人队伍拆为单人队，保留 1 名成员与原队伍资源 |
 
 以上接口在设置 `APP_BASE_PATH` 后加上活动前缀，例如 `/2026-autumn-events/api/admin/state`；静态文件和模板同样跟随前缀。
 
-健康检查保留 `GET /healthz` 和 `GET /health`。旧注册密码、组队、手动分配/撤回、赛事与大屏接口已移除。
+健康检查保留 `GET /healthz` 和 `GET /health`。旧注册密码、手动分配/撤回、赛事与大屏接口尚未恢复；组队已按 MVP 模型重新实现。
 
 ## 验证
 
