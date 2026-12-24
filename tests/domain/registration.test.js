@@ -27,7 +27,7 @@ test('V02 database allows shared team members and rejects cross-event associatio
   db.prepare('INSERT INTO participants (id,event_id,team_id,email,created_at) VALUES (?,?,?,?,?)').run('p2', eventId, p.teamId, 'b@example.test', 'now');
   assert.equal(db.prepare('SELECT count(*) n FROM participants WHERE team_id = ?').get(p.teamId).n, 2);
   db.prepare('INSERT INTO events (id,name,tutorial_url,created_at) VALUES (?,?,?,?)').run('other', 'Other', '', 'now');
-  db.prepare('INSERT INTO teams VALUES (?,?,?,?)').run('t-other', 'other', 'OTHER', 'now');
+  db.prepare('INSERT INTO teams (id, event_id, code, created_at) VALUES (?,?,?,?)').run('t-other', 'other', 'OTHER', 'now');
   assert.throws(() => db.prepare('UPDATE participants SET team_id = ? WHERE id = ?').run('t-other', p.id), /FOREIGN KEY/);
   seedResources(db, 1);
   assert.throws(() => db.prepare('UPDATE resources SET team_id=?,assigned_at=? WHERE game_portal_code=?').run('t-other', 'now', 'TEAM-r1'), /FOREIGN KEY/);

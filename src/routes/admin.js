@@ -2,12 +2,13 @@ import { participantById, setCompletion } from '../domain/participant.js';
 import { importResourcesCsv, resourceView, resourceInventory } from '../domain/resource.js';
 import { eventView, updateEventResources } from '../domain/event.js';
 import { listTeams, recentTeamAudit, moveTeamMembers, splitTeamMembers, dissolveTeam } from '../domain/team.js';
+import { advanceGroupRound, advanceKnockoutRound, competitionView, freezeRoster, generateGroups, generateKnockout, recordResult, setQualification, unfreezeRoster, voidTournament } from '../domain/competition.js';
 export function adminState(db, eventId) {
   const event = eventView(db, eventId);
   const resources = new Map(db.prepare('SELECT * FROM resources WHERE event_id = ? AND team_id IS NOT NULL').all(eventId).map(row => [row.team_id, resourceView(row, event)]));
   const participants = db.prepare('SELECT id FROM participants WHERE event_id = ? ORDER BY created_at, id').all(eventId)
     .map(({ id }) => { const participant = participantById(db, eventId, id); return { ...participant, resource: resources.get(participant.teamId) || null }; });
-  return { event, inventory: resourceInventory(db, eventId), participants, teams: listTeams(db, eventId), teamAudit: recentTeamAudit(db, eventId) };
+  return { event, inventory: resourceInventory(db, eventId), participants, teams: listTeams(db, eventId), teamAudit: recentTeamAudit(db, eventId), competition: competitionView(db, eventId) };
 }
 export function adminRoutes({ db, eventId, sessions, request, method, pathname, body }) {
   if (!pathname.startsWith('/api/admin/')) return null;
@@ -26,5 +27,16 @@ export function adminRoutes({ db, eventId, sessions, request, method, pathname, 
   if (method === 'POST' && split) return { status: 200, data: splitTeamMembers(db, eventId, decodeURIComponent(split[1]), body) };
   const dissolve = pathname.match(/^\/api\/admin\/teams\/([^/]+)\/dissolve$/);
   if (method === 'POST' && dissolve) return { status: 200, data: dissolveTeam(db, eventId, decodeURIComponent(dissolve[1])) };
+  const qualification = pathname.match(/^\/api\/admin\/teams\/([^/]+)\/qualification$/);
+  if (method === 'POST' && qualification) return { status: 200, data: setQualification(db, eventId, decodeURIComponent(qualification[1]), body.qualified) };
+  if (method === 'POST' && pathname === '/api/admin/competition/freeze') return { status: 200, data: freezeRoster(db, eventId, body) };
+  if (method === 'POST' && pathname === '/api/admin/competition/unfreeze') { unfreezeRoster(db, eventId); return { status: 200, data: { frozenAt: null } }; }
+  if (method === 'POST' && pathname === '/api/admin/competition/generate') return { status: 200, data: { tournament: generateGroups(db, eventId) } };
+  const result = pathname.match(/^\/api\/admin\/competition\/matches\/([^/]+)\/result$/);
+  if (method === 'POST' && result) return { status: 200, data: recordResult(db, eventId, decodeURIComponent(result[1]), body) };
+  if (method === 'POST' && pathname === '/api/admin/competition/advance-group-round') return { status: 200, data: { tournament: advanceGroupRound(db, eventId) } };
+  if (method === 'POST' && pathname === '/api/admin/competition/knockout') return { status: 200, data: { tournament: generateKnockout(db, eventId) } };
+  if (method === 'POST' && pathname === '/api/admin/competition/advance-knockout-round') return { status: 200, data: { tournament: advanceKnockoutRound(db, eventId) } };
+  if (method === 'POST' && pathname === '/api/admin/competition/void') { voidTournament(db, eventId, body.reason); return { status: 200, data: { tournament: null } }; }
   return null;
 }

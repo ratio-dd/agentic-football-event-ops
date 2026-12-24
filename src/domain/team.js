@@ -4,7 +4,7 @@ import { nextTeamCode } from '../db/seed.js';
 import { claimResourceWithinTransaction, resourceForTeam } from './resource.js';
 
 export function teamView(db, eventId, teamId) {
-  const team = db.prepare('SELECT id, code, created_at AS createdAt FROM teams WHERE id = ? AND event_id = ?').get(teamId, eventId);
+  const team = db.prepare('SELECT id, code, qualified_at AS qualifiedAt, created_at AS createdAt FROM teams WHERE id = ? AND event_id = ?').get(teamId, eventId);
   if (!team) return null;
   const members = db.prepare(`SELECT id, email, completed_at AS completedAt FROM participants
     WHERE event_id = ? AND team_id = ? ORDER BY created_at, id`).all(eventId, teamId);
@@ -34,6 +34,15 @@ function requireTeam(db, eventId, teamId) {
   const team = teamView(db, eventId, teamId);
   if (!team) throw new NotFoundError('未找到队伍');
   return team;
+}
+
+function ensureTeamsUnlocked(db, eventId, teamIds) {
+  for (const teamId of teamIds) {
+    if (!teamId) continue;
+    if (db.prepare('SELECT 1 FROM competition_teams WHERE event_id = ? AND team_id = ?').get(eventId, teamId)) {
+      throw new ConflictError('该队已在冻结参赛名单中；请先解除冻结或作废赛程', 409);
+    }
+  }
 }
 
 function requireSourceMembers(db, eventId, teamId, ids) {
@@ -70,6 +79,7 @@ export function moveTeamMembers(db, eventId, sourceTeamId, input = {}) {
   try {
     const source = requireSourceMembers(db, eventId, sourceTeamId, ids);
     const target = requireTeam(db, eventId, input.targetTeamId);
+    ensureTeamsUnlocked(db, eventId, [source.id, target.id]);
     const remaining = source.members.length - ids.length;
     const update = db.prepare('UPDATE participants SET team_id = ? WHERE event_id = ? AND team_id = ? AND id = ?');
     for (const id of ids) {
@@ -101,6 +111,7 @@ export function splitTeamMembers(db, eventId, sourceTeamId, input = {}) {
   db.exec('BEGIN IMMEDIATE');
   try {
     const source = requireSourceMembers(db, eventId, sourceTeamId, ids);
+    ensureTeamsUnlocked(db, eventId, [source.id]);
     if (source.members.length - ids.length < 1) throw new ValidationError('请至少保留 1 名成员在原队伍；如需全部拆开请使用拆为单人队');
     const created = createTeam(db, eventId);
     const update = db.prepare('UPDATE participants SET team_id = ? WHERE event_id = ? AND team_id = ? AND id = ?');
@@ -118,6 +129,7 @@ export function dissolveTeam(db, eventId, sourceTeamId) {
   db.exec('BEGIN IMMEDIATE');
   try {
     const source = requireTeam(db, eventId, sourceTeamId);
+    ensureTeamsUnlocked(db, eventId, [source.id]);
     if (source.members.length <= 1) throw new ValidationError('单人队伍无需拆分');
     const keep = source.members[0];
     const moveOut = source.members.slice(1);

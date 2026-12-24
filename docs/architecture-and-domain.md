@@ -8,7 +8,9 @@
 
 `POST /api/auth/email` 仅在 email 模式开放；OTP 模式只接受 provider 返回的已验证邮箱，不允许该接口绕过验证。领域接口 `ensureParticipant({ eventId, email })` 只维护邮箱与资源关系，由路由按当前入口模式决定邮箱来源。以下 OTP 验证职责只适用于 Cognito 模式。
 
-2026-12-24 更新（v4）：在 MVP 上恢复 Staff 组队与资源分配。参与者登录仍自动创建单人队并领取资源；Staff 可把成员移入其他队伍、拆分为新队或拆为单人队。合并时目标队保留自己的资源，被清空的源队 Team Code 释放回库存；目标无资源时随后领取可用资源。拆分时原队保留资源，新队自动领取可用资源。组队操作写入 `audit_log`。赛事、积分与大屏仍未恢复。
+2026-12-24 更新（v4）：在 MVP 上恢复 Staff 组队与资源分配。参与者登录仍自动创建单人队并领取资源；Staff 可把成员移入其他队伍、拆分为新队或拆为单人队。合并时目标队保留自己的资源，被清空的源队 Team Code 释放回库存；目标无资源时随后领取可用资源。拆分时原队保留资源，新队自动领取可用资源。组队操作写入 `audit_log`。
+
+2026-12-24 更新（v5）：在 MVP 上恢复赛程与积分。队伍有资源后可由工作人员确认参赛；冻结 4–32 支已确认队伍后生成小组赛（每组最多 4 队、单循环、前 2 名晋级）；工作人员逐轮录入比分并按 3/1/0 积分与净胜球、进球数、队伍编号排名；全部小组赛后生成单场淘汰赛，半决赛后生成冠亚军决赛与三四名决赛。工作人员可作废赛程并解除冻结。新增 v5 表：`competitions`、`competition_teams`、`tournaments`、`tournament_groups`、`tournament_group_teams`、`matches`，并为 `teams` 增加 `qualified_at`。公开只读大屏尚未恢复。当前只有一种工作人员后台身份，旧版 Staff/Admin 分离权限未恢复。
 
 功能范围以[产品设计](../AFC%20Workbench%20MVP%20Rebuild%20Spec%20v0.1.md)为准，术语见[领域词汇](../CONTEXT.md)。已确认保留本地 Team，一人自动创建一队。以下模块划分、字段、接口及运行方式作为后续设计依据。
 
@@ -197,7 +199,7 @@ CSV 两列 `workshop_url,team_code`，每行直接给出绑定关系，不选择
 | `src/domain/participant.js` | 保留邮箱规范化和 Participant/Team 同事务创建；改为验证后取得或创建，补完成标记 |
 | `src/domain/resource.js` | 保留 CSV 解析、事务与一队一份资源的约束；改为自动领取，扩展入口字段 |
 | `src/domain/team.js` | 按 v4 模型重新实现：Staff 移动成员、拆分、拆为单人队、资源保留/释放与审计 |
-| `src/domain/competition.js`、`match.js`、`tournament-presets.js` | 赛事实现仍不恢复，后续作为可选模块重新开发 |
+| `src/domain/competition.js` | 在 v5 关系表上重新实现参赛确认、名单冻结、小组赛、积分榜、淘汰赛与作废；`match.js`、`tournament-presets.js` 不恢复 |
 | `src/routes/auth.js`、`participant.js`、`admin.js` | 保留认证、参与者资源与 Staff 组队接口；手动分配/撤回和赛事接口尚未恢复 |
 | `src/routes/display.js`、`public/display.html`、`public/display.js` | 删除大屏路由、页面、脚本与各处导航入口 |
 | `public/index.html`、`app.js`、`admin.html`、`admin.js`、资源导入页面与脚本 | 复用样式与基础交互；按已确认的页面表现调整 |
