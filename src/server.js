@@ -13,10 +13,11 @@ import { readConfig } from './config.js';
 import { authRoutes } from './routes/auth.js';
 import { adminRoutes } from './routes/admin.js';
 import { participantRoutes } from './routes/participant.js';
+import { displayRoutes } from './routes/display.js';
 
 const publicDirectory = fileURLToPath(new URL('../public/', import.meta.url));
 const contentTypes = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.csv': 'text/csv; charset=utf-8' };
-const staticFiles = new Set(['index.html', 'admin.html', 'styles.css', 'app.js', 'admin.js', 'shared.js', 'favicon.svg', 'resource-template.csv']);
+const staticFiles = new Set(['index.html', 'admin.html', 'display.html', 'styles.css', 'app.js', 'admin.js', 'display.js', 'shared.js', 'favicon.svg', 'resource-template.csv']);
 const maxJsonBodyBytes = 64 * 1024;
 async function readJson(request) {
   if (!(request.headers['content-type'] || '').startsWith('application/json')) throw new DomainError('请使用 JSON 请求', 415);
@@ -67,12 +68,12 @@ export function createApp({ db = openDatabase(), otp, emailEntry = false, basePa
       requestGuard?.(request, pathname);
       if (pathname.startsWith('/api/')) {
         const context = { db, eventId, otp, emailEntry, authMode, sessions, adminPassword, request, response, method: request.method, pathname, body: request.method === 'POST' ? await readJson(request) : {} };
-        for (const route of [authRoutes, adminRoutes, participantRoutes]) {
+        for (const route of [authRoutes, adminRoutes, participantRoutes, displayRoutes]) {
           const result = await route(context);
           if (result) return sendJson(response, result.status, result.data);
         }
       } else if (request.method === 'GET') {
-        let filename = ({ '/': 'index.html', '/staff': 'admin.html' })[pathname] || pathname.slice(1);
+        let filename = ({ '/': 'index.html', '/staff': 'admin.html', '/display': 'display.html' })[pathname] || pathname.slice(1);
         if (authMode === 'demo' && ['/demo/workshop', '/demo/player-portal', '/demo/tutorial'].includes(pathname)) filename = 'demo-destination.html';
         if (staticFiles.has(filename) || (authMode === 'demo' && filename === 'demo-destination.html')) {
           let content = await readFile(join(publicDirectory, filename));

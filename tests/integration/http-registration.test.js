@@ -31,9 +31,14 @@ test('V08 opening legacy database refuses without modifying its file', t => {
 });
 test('V10 removed routes and assets are inaccessible; body and same-origin checks remain enforced', async t => {
   const h = await harness(t), staff = h.client(); await staff.staff();
-  for (const path of ['/display', '/display.html', '/display.js', '/resource-import.html', '/admin/resources/import', '/api/display']) {
+  for (const path of ['/display/extra', '/resource-import.html', '/admin/resources/import']) {
     assert.equal((await fetch(h.base + path)).status, 404, path);
   }
+  assert.equal((await fetch(h.base + '/display')).status, 200);
+  assert.equal((await fetch(h.base + '/display.html')).status, 200);
+  assert.equal((await fetch(h.base + '/display.js')).status, 200);
+  assert.equal((await fetch(h.base + '/api/display')).status, 200);
+  assert.equal((await staff.call('/api/display', {})).status, 404);
   for (const path of ['/api/auth/register', '/api/admin/teams/merge', '/api/admin/competition/group-stage', '/api/admin/competition/legacy-removed', '/api/admin/resources/r1/assign', '/api/admin/resources/r1/unassign', '/api/teams/one/competition/register']) {
     assert.equal((await staff.call(path, {})).status, 404, path);
   }

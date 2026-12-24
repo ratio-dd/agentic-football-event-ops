@@ -338,16 +338,16 @@ test('staff merges and splits teams while participant sees teammates and shared 
 });
 
 test('staff runs qualification, group stage, knockout and participant sees schedule', async ({ browser, baseURL }, testInfo) => {
-  const s = await setup(browser, baseURL, 4);
+  const s = await setup(browser, baseURL, 8);
   const extraContexts = [], pages = [s.user];
   try {
-    for (let index = 1; index < 4; index += 1) {
+    for (let index = 1; index < 8; index += 1) {
       const context = await browser.newContext({ baseURL }); extraContexts.push(context); pages.push(await context.newPage());
     }
-    for (let index = 0; index < 4; index += 1) await participantLogin(pages[index], `competition${index}@example.test`);
+    for (let index = 0; index < 8; index += 1) await participantLogin(pages[index], `competition${index}@example.test`);
     await s.admin.locator('#refresh').click(); await expect(s.admin.locator('#refresh')).toBeEnabled();
     await s.admin.locator('#toggle-teams').click();
-    for (let index = 0; index < 4; index += 1) {
+    for (let index = 0; index < 8; index += 1) {
       await s.admin.locator('[data-team-qualification="true"]').first().click();
       await expect(s.admin.locator('#team-message')).toContainText('已确认参赛');
     }
@@ -361,7 +361,7 @@ test('staff runs qualification, group stage, knockout and participant sees sched
     await s.admin.locator('[data-competition-action="generate"]').click();
     await expect(s.admin.locator('#competition-message')).toContainText('小组赛赛程已生成');
     for (let round = 1; round <= 3; round += 1) {
-      await expect(s.admin.locator('.competition-match')).toHaveCount(2);
+      await expect(s.admin.locator('.competition-match')).toHaveCount(4);
       const ids = await s.admin.locator('.competition-match').evaluateAll(forms => forms.map(form => form.dataset.matchId));
       for (const id of ids) {
         const form = s.admin.locator(`[data-match-id="${id}"]`);
@@ -379,19 +379,54 @@ test('staff runs qualification, group stage, knockout and participant sees sched
         await expect(s.admin.locator('#competition-message')).toContainText('淘汰赛对阵已生成');
       }
     }
-    await expect(s.admin.locator('.competition-match')).toHaveCount(1);
-    await expect(s.admin.locator('.competition-match')).toContainText('冠亚军决赛');
-    const finalId = await s.admin.locator('.competition-match').getAttribute('data-match-id');
-    const finalForm = s.admin.locator(`[data-match-id="${finalId}"]`);
-    await finalForm.locator('input[name="scoreA"]').fill('2');
-    await finalForm.locator('input[name="scoreB"]').fill('1');
-    await finalForm.locator('button[type="submit"]').click();
-    await expect(s.admin.locator('#competition-message')).toContainText('赛果已保存');
+    await expect(s.admin.locator('.competition-match')).toHaveCount(2);
+    const semiIds = await s.admin.locator('.competition-match').evaluateAll(forms => forms.map(form => form.dataset.matchId));
+    for (const id of semiIds) {
+      const semi = s.admin.locator(`[data-match-id="${id}"]`);
+      await semi.locator('input[name="scoreA"]').fill('1');
+      await semi.locator('input[name="scoreB"]').fill('0');
+      await semi.locator('button[type="submit"]').click();
+      await expect(s.admin.locator('#competition-message')).toContainText('赛果已保存');
+    }
+    s.admin.once('dialog', dialog => dialog.accept());
+    await s.admin.locator('[data-competition-action="advance-knockout"]').click();
+    await expect(s.admin.locator('#competition-message')).toContainText('已进入淘汰赛下一轮');
+    await expect(s.admin.locator('.competition-match')).toHaveCount(2);
+    const finalForm = s.admin.locator('.competition-match').filter({ hasText: '冠亚军决赛' });
+    await expect(finalForm).toHaveCount(1);
+    const thirdForm = s.admin.locator('.competition-match').filter({ hasText: '三四名决赛' });
+    await expect(thirdForm).toHaveCount(1);
+    for (const [form, scoreA, scoreB] of [[finalForm, '2', '1'], [thirdForm, '1', '0']]) {
+      const id = await form.getAttribute('data-match-id');
+      const current = s.admin.locator(`[data-match-id="${id}"]`);
+      await current.locator('input[name="scoreA"]').fill(scoreA);
+      await current.locator('input[name="scoreB"]').fill(scoreB);
+      await current.locator('button[type="submit"]').click();
+      await expect(s.admin.locator('#competition-message')).toContainText('赛果已保存');
+    }
     await expect(s.admin.locator('.competition-status')).toContainText('全部完成');
     await pages[0].reload();
     await expect(pages[0].locator('#schedule-panel')).toBeVisible();
     await expect(pages[0].locator('#schedule-body')).toContainText('A 组积分');
     await expect(pages[0].locator('#schedule-body')).toContainText('对阵');
+    const displayContext = await browser.newContext({ baseURL }); const display = await displayContext.newPage();
+    try {
+      await display.goto('/2026-autumn-events/display');
+      await expect(display.getByRole('heading', { name: '淘汰赛晋级图', exact: true })).toBeVisible();
+      await expect(display.locator('.bracket-round')).toHaveCount(2);
+      await expect(display.locator('.bracket-round').first()).toContainText('半决赛');
+      await expect(display.locator('.bracket-round').last()).toContainText('冠亚军决赛');
+      await expect(display.locator('.bracket-round').last()).toContainText('三四名决赛');
+      await expect(display.locator('.bracket-champion strong')).not.toHaveText('待定');
+      await expect(display.getByRole('button')).toHaveCount(2);
+      await evidence(display, testInfo, 'display-bracket', 'display');
+      await display.getByRole('button', { name: '现场进程', exact: true }).click();
+      await expect(display.locator('.display-grid')).toContainText('A 组积分榜');
+      await expect(display.locator('.display-grid')).toContainText('B 组积分榜');
+      await expect(display.getByText('工作人员后台')).toHaveCount(0);
+      await expect(display.getByText('保存赛果')).toHaveCount(0);
+      await evidence(display, testInfo, 'display-overview', 'display');
+    } finally { await displayContext.close(); }
     await evidence(s.admin, testInfo, 'competition-mobile', 'staff');
   } finally { await Promise.all(extraContexts.map(context => context.close())); await s.close(); }
 });

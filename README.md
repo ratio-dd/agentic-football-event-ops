@@ -2,7 +2,7 @@
 
 参与者用邮箱登录后自动领取一份 Workshop 与 Player Portal 资源；工作人员可以管理队伍、导入资源、按邮箱找人并确认完成。模型保留 `Participant → Team → Resource`，登录时先创建单人 Team，工作人员可把成员合并到其他队伍、拆分或拆为单人队。
 
-本仓库当前 `main` 已恢复“组队与资源分配”与“赛程积分（小组赛 + 淘汰赛）”模块。旧版完整工作台中的公开只读大屏仍在标签 `legacy/full-workbench-v0.1.0` 中，后续基于 MVP 重新开发为可选模块；产品方向与待讨论问题见 GitHub Issue #3。
+本仓库当前 `main` 已在 MVP 底座恢复“组队与资源分配”“赛程积分（小组赛 + 淘汰赛）”和“公开只读大屏”模块。旧版完整工作台保留在标签 `legacy/full-workbench-v0.1.0` 中作为归档；产品方向与待讨论问题见 GitHub Issue #3。
 
 架构、页面和反馈验证闭环均已确认。现在提供三种显式模式：`AUTH_MODE=email` 填写邮箱直接领取、`cognito` 真实邮件 OTP，以及只用于本地的测试 OTP demo。2026-10-14 已获授权将 email 模式部署到现有 Lightsail，[线上网站](https://afc.awscommunity.cn/2026-autumn-events) 与[工作人员后台](https://afc.awscommunity.cn/2026-autumn-events/staff)继续使用原 UG 域名；旧数据保留。
 
@@ -94,6 +94,14 @@ CSV 每行填写完整 Workshop URL 与对应 Team Code，同一链接可重复�
 - 作废赛程会删除全部赛果并解除名单冻结，但保留队伍参赛确认；可重新冻结并生成新赛程。
 - 已确认参赛的队伍在参与者页面看到自己的小组积分、对阵与赛果。资格确认、冻结、生成、录赛果、推进轮次与作废都写入 `audit_log`。
 
+## 公开只读大屏
+
+`/display`（设置 `APP_BASE_PATH` 时为 `<前缀>/display`）是现场公开只读页面，无参与者邮箱、资源或工作人员控件，每 5 秒自动刷新：
+
+- 现场进程：活动名、下一场对阵、各组积分榜和本轮赛果。
+- 淘汰赛对阵图：按轮次显示半决赛/决赛/三四名决赛卡片、比分与冠军；淘汰赛生成后默认进入该视图。
+- 仅提供“现场进程 / 淘汰赛对阵图”视图切换按钮；Staff/Admin 操作仍只在受密码保护的后台。
+
 ## 当前接口
 
 | 接口 | 用途 |
@@ -104,7 +112,8 @@ CSV 每行填写完整 Workshop URL 与对应 Team Code，同一链接可重复�
 | `POST /api/auth/email` | 仅 email 模式启用，按自填邮箱创建或恢复参与者并领取；不验证邮箱归属 |
 | `POST /api/auth/login` | 工作人员登录，传入 `role: "admin"` 与密码 |
 | `POST /api/auth/logout` | 退出并撤销会话 |
-| `GET /api/me` | 只读当前身份和个人资源 |
+| `GET /api/me` | 只读当前身份、个人资源、队伍与赛程 |
+| `GET /api/display` | 公开只读大屏数据：活动名、赛程、积分与对阵，不含参与者邮箱或资源 |
 | `POST /api/me/resource` | 重新取回或领取自己的资源，可重复调用 |
 | `GET /api/admin/state` | 工作人员查看活动配置、统一库存、名单、队伍与最近组队记录 |
 | `POST /api/admin/event` | 工作人员原子保存 `workshops` 列表与公共 `gamePortalUrl` |
@@ -125,7 +134,7 @@ CSV 每行填写完整 Workshop URL 与对应 Team Code，同一链接可重复�
 
 以上接口在设置 `APP_BASE_PATH` 后加上活动前缀，例如 `/2026-autumn-events/api/admin/state`；静态文件和模板同样跟随前缀。
 
-健康检查保留 `GET /healthz` 和 `GET /health`。旧注册密码、手动分配/撤回与公开大屏接口尚未恢复；组队与赛程积分已按 MVP 模型重新实现。
+健康检查保留 `GET /healthz` 和 `GET /health`。旧注册密码与手动分配/撤回接口未恢复；组队、赛程积分与公开只读大屏已按 MVP 模型重新实现。
 
 ## 验证
 
@@ -137,7 +146,7 @@ npm run test:e2e
 
 Node 检查覆盖领域、真实 HTTP、权限、并发领取、导入保护和文件数据库重启。Playwright 用真实前后端跑两类页面及异常恢复，覆盖 1365×768 桌面和 390×844 窄屏。其独立数据库为 `.local-data/minimal-e2e-v3.db`，每个浏览器用例清理该测试库，不能放入真实数据。截图和运行信息位于 `output/playwright/minimal-demo/`。
 
-macOS 浏览器测试默认使用本机 Chrome；CI 使用 Playwright Chromium。当前结果为 66 项 Node 检查、11 项浏览器用例和语法检查通过，覆盖组队与资源分配、参赛确认、小组赛、积分、淘汰赛和参与者赛程。自动化中的 Cognito 响应由测试替身提供，不发送邮件；真实收信与人工提供验证码的浏览器验证单独记录。历史验证记录见 [demo 验证报告](docs/demo-validation.md)，其计数为各阶段历史结果。
+macOS 浏览器测试默认使用本机 Chrome；CI 使用 Playwright Chromium。当前结果为 67 项 Node 检查、11 项浏览器用例和语法检查通过，覆盖组队与资源分配、参赛确认、小组赛、积分、淘汰赛、参与者赛程与公开只读大屏。自动化中的 Cognito 响应由测试替身提供，不发送邮件；真实收信与人工提供验证码的浏览器验证单独记录。历史验证记录见 [demo 验证报告](docs/demo-validation.md)，其计数为各阶段历史结果。
 
 ## 设计依据
 
