@@ -34,7 +34,7 @@ test('V10 removed routes and assets are inaccessible; body and same-origin check
   for (const path of ['/display', '/display.html', '/display.js', '/resource-import.html', '/admin/resources/import', '/api/display']) {
     assert.equal((await fetch(h.base + path)).status, 404, path);
   }
-  for (const path of ['/api/auth/register', '/api/admin/teams/merge', '/api/admin/competition/group-stage', '/api/admin/competition/knockout', '/api/admin/resources/r1/assign', '/api/admin/resources/r1/unassign', '/api/teams/one/competition/register']) {
+  for (const path of ['/api/auth/register', '/api/admin/teams/merge', '/api/admin/competition/group-stage', '/api/admin/competition/legacy-removed', '/api/admin/resources/r1/assign', '/api/admin/resources/r1/unassign', '/api/teams/one/competition/register']) {
     assert.equal((await staff.call(path, {})).status, 404, path);
   }
   assert.equal((await staff.call('/api/auth/otp/request', { email: 'a@example.test' }, { origin: 'https://unrelated.test' })).status, 403);

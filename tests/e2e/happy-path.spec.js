@@ -9,7 +9,7 @@ function csv(base, count = 2, longCode = false) {
 test.beforeEach(() => {
   // Only the dedicated E2E database is reset. No application reset endpoint exists.
   const db = openDatabase('.local-data/minimal-e2e-v3.db');
-  db.exec("BEGIN IMMEDIATE; DELETE FROM audit_log; DELETE FROM resources; DELETE FROM participants; DELETE FROM teams; DELETE FROM workshops WHERE position > 1; UPDATE workshops SET url = '', code = ''; UPDATE events SET game_portal_url = '', tutorial_url = ''; COMMIT"); db.close();
+  db.exec("BEGIN IMMEDIATE; DELETE FROM audit_log; DELETE FROM matches; DELETE FROM tournament_group_teams; DELETE FROM tournament_groups; DELETE FROM tournaments; DELETE FROM competition_teams; DELETE FROM competitions; DELETE FROM resources; DELETE FROM participants; DELETE FROM teams; DELETE FROM workshops WHERE position > 1; UPDATE workshops SET url = '', code = ''; UPDATE events SET game_portal_url = '', tutorial_url = ''; COMMIT"); db.close();
 });
 async function staffLogin(page) {
   await page.goto('/admin'); await page.getByLabel('密码', { exact: true }).fill('admin-password');
@@ -335,4 +335,63 @@ test('staff merges and splits teams while participant sees teammates and shared 
     await expect(s.admin.locator('[data-team-card]')).toHaveCount(2);
     await evidence(s.admin, testInfo, 'team-management-mobile', 'staff');
   } finally { await secondContext.close(); await s.close(); }
+});
+
+test('staff runs qualification, group stage, knockout and participant sees schedule', async ({ browser, baseURL }, testInfo) => {
+  const s = await setup(browser, baseURL, 4);
+  const extraContexts = [], pages = [s.user];
+  try {
+    for (let index = 1; index < 4; index += 1) {
+      const context = await browser.newContext({ baseURL }); extraContexts.push(context); pages.push(await context.newPage());
+    }
+    for (let index = 0; index < 4; index += 1) await participantLogin(pages[index], `competition${index}@example.test`);
+    await s.admin.locator('#refresh').click(); await expect(s.admin.locator('#refresh')).toBeEnabled();
+    await s.admin.locator('#toggle-teams').click();
+    for (let index = 0; index < 4; index += 1) {
+      await s.admin.locator('[data-team-qualification="true"]').first().click();
+      await expect(s.admin.locator('#team-message')).toContainText('已确认参赛');
+    }
+    await s.admin.locator('#toggle-competition').click();
+    await expect(s.admin.locator('#competition-panel')).toBeVisible();
+    await expect(s.admin.locator('[data-competition-action="freeze"]')).toBeEnabled();
+    s.admin.once('dialog', dialog => dialog.accept());
+    await s.admin.locator('[data-competition-action="freeze"]').click();
+    await expect(s.admin.locator('#competition-message')).toContainText('参赛名单已冻结');
+    s.admin.once('dialog', dialog => dialog.accept());
+    await s.admin.locator('[data-competition-action="generate"]').click();
+    await expect(s.admin.locator('#competition-message')).toContainText('小组赛赛程已生成');
+    for (let round = 1; round <= 3; round += 1) {
+      await expect(s.admin.locator('.competition-match')).toHaveCount(2);
+      const ids = await s.admin.locator('.competition-match').evaluateAll(forms => forms.map(form => form.dataset.matchId));
+      for (const id of ids) {
+        const form = s.admin.locator(`[data-match-id="${id}"]`);
+        await form.locator('input[name="scoreA"]').fill('1');
+        await form.locator('input[name="scoreB"]').fill('0');
+        await form.locator('button[type="submit"]').click();
+        await expect(s.admin.locator('#competition-message')).toContainText('赛果已保存');
+      }
+      s.admin.once('dialog', dialog => dialog.accept());
+      if (round < 3) {
+        await s.admin.locator('[data-competition-action="advance-group"]').click();
+        await expect(s.admin.locator('#competition-message')).toContainText('已进入小组赛下一轮');
+      } else {
+        await s.admin.locator('[data-competition-action="knockout"]').click();
+        await expect(s.admin.locator('#competition-message')).toContainText('淘汰赛对阵已生成');
+      }
+    }
+    await expect(s.admin.locator('.competition-match')).toHaveCount(1);
+    await expect(s.admin.locator('.competition-match')).toContainText('冠亚军决赛');
+    const finalId = await s.admin.locator('.competition-match').getAttribute('data-match-id');
+    const finalForm = s.admin.locator(`[data-match-id="${finalId}"]`);
+    await finalForm.locator('input[name="scoreA"]').fill('2');
+    await finalForm.locator('input[name="scoreB"]').fill('1');
+    await finalForm.locator('button[type="submit"]').click();
+    await expect(s.admin.locator('#competition-message')).toContainText('赛果已保存');
+    await expect(s.admin.locator('.competition-status')).toContainText('全部完成');
+    await pages[0].reload();
+    await expect(pages[0].locator('#schedule-panel')).toBeVisible();
+    await expect(pages[0].locator('#schedule-body')).toContainText('A 组积分');
+    await expect(pages[0].locator('#schedule-body')).toContainText('对阵');
+    await evidence(s.admin, testInfo, 'competition-mobile', 'staff');
+  } finally { await Promise.all(extraContexts.map(context => context.close())); await s.close(); }
 });

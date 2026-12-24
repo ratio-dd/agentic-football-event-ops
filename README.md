@@ -2,7 +2,7 @@
 
 参与者用邮箱登录后自动领取一份 Workshop 与 Player Portal 资源；工作人员可以管理队伍、导入资源、按邮箱找人并确认完成。模型保留 `Participant → Team → Resource`，登录时先创建单人 Team，工作人员可把成员合并到其他队伍、拆分或拆为单人队。
 
-本仓库当前 `main` 已恢复“组队与资源分配”模块。旧版完整工作台中的赛事、积分、大屏等仍在标签 `legacy/full-workbench-v0.1.0` 中，后续基于 MVP 重新开发为可选模块；产品方向与待讨论问题见 GitHub Issue #3。
+本仓库当前 `main` 已恢复“组队与资源分配”与“赛程积分（小组赛 + 淘汰赛）”模块。旧版完整工作台中的公开只读大屏仍在标签 `legacy/full-workbench-v0.1.0` 中，后续基于 MVP 重新开发为可选模块；产品方向与待讨论问题见 GitHub Issue #3。
 
 架构、页面和反馈验证闭环均已确认。现在提供三种显式模式：`AUTH_MODE=email` 填写邮箱直接领取、`cognito` 真实邮件 OTP，以及只用于本地的测试 OTP demo。2026-10-14 已获授权将 email 模式部署到现有 Lightsail，[线上网站](https://afc.awscommunity.cn/2026-autumn-events) 与[工作人员后台](https://afc.awscommunity.cn/2026-autumn-events/staff)继续使用原 UG 域名；旧数据保留。
 
@@ -81,7 +81,18 @@ CSV 每行填写完整 Workshop URL 与对应 Team Code，同一链接可重复�
 - 选定成员拆为新队伍：原队伍保留自己的资源，新队伍自动领取一份可用资源（库存为空则暂不分配）。
 - 整队拆为单人队：保留最早成员与原队伍资源，其他成员各自新建单人队伍并领取可用资源。
 
-参与者页面显示自己的队伍编号、同队成员邮箱及共用资源。合并、拆分、移动与解散动作写入 `audit_log`，工作人员后台显示最近组队记录。该规则只影响本地队伍与资源归属，不涉及赛事、积分或大屏。
+参与者页面显示自己的队伍编号、同队成员邮箱及共用资源。合并、拆分、移动与解散动作写入 `audit_log`，工作人员后台显示最近操作记录。
+
+## 赛程与积分
+
+工作人员后台也提供“赛程与积分”面板，规则参考旧版并适配当前队伍模型：
+
+- 队伍领取资源后可在“组队管理”中确认参赛；冻结名单前仍可取消。已冻结队伍不能再移动成员、拆分或解散。
+- 冻结当前全部已确认参赛队伍（4–32 支），然后生成小组赛。小组数量为不小于 `ceil(队伍数 / 4)` 的最小 2 的幂，每组最多 4 队，采用单循环。
+- 每轮只录入当前轮比分；小组赛 3/1/0 积分，同分按净胜球、进球数、本地队伍编号排序。当前轮全部完成后才能进入下一轮。
+- 全部小组赛结束后每组前 2 名晋级淘汰赛，按标准种子对阵单场淘汰；淘汰赛不允许平局。半决赛结束后自动生成冠亚军决赛和三四名决赛，逐轮录入赛果。
+- 作废赛程会删除全部赛果并解除名单冻结，但保留队伍参赛确认；可重新冻结并生成新赛程。
+- 已确认参赛的队伍在参与者页面看到自己的小组积分、对阵与赛果。资格确认、冻结、生成、录赛果、推进轮次与作废都写入 `audit_log`。
 
 ## 当前接口
 
@@ -102,10 +113,19 @@ CSV 每行填写完整 Workshop URL 与对应 Team Code，同一链接可重复�
 | `POST /api/admin/teams/:id/move` | 把所选成员移入目标队伍，按规则保留或释放资源 |
 | `POST /api/admin/teams/:id/split` | 把所选成员拆为新队伍并尝试领取资源 |
 | `POST /api/admin/teams/:id/dissolve` | 把多人队伍拆为单人队，保留 1 名成员与原队伍资源 |
+| `POST /api/admin/teams/:id/qualification` | 确认或取消队伍的参赛资格（需已有资源、冻结前） |
+| `POST /api/admin/competition/freeze` | 冻结参赛名单（4–32 支已确认队伍） |
+| `POST /api/admin/competition/unfreeze` | 赛程生成前解除名单冻结 |
+| `POST /api/admin/competition/generate` | 按冻结名单生成小组赛与轮次对阵 |
+| `POST /api/admin/competition/matches/:id/result` | 录入当前轮小组赛或淘汰赛比分 |
+| `POST /api/admin/competition/advance-group-round` | 当前小组赛轮次完成后进入下一轮 |
+| `POST /api/admin/competition/knockout` | 小组赛完成后按每组前 2 名生成淘汰赛 |
+| `POST /api/admin/competition/advance-knockout-round` | 当前淘汰赛轮次完成后生成下一轮（含决赛/三四名） |
+| `POST /api/admin/competition/void` | 作废赛程并解除名单冻结，保留参赛确认 |
 
 以上接口在设置 `APP_BASE_PATH` 后加上活动前缀，例如 `/2026-autumn-events/api/admin/state`；静态文件和模板同样跟随前缀。
 
-健康检查保留 `GET /healthz` 和 `GET /health`。旧注册密码、手动分配/撤回、赛事与大屏接口尚未恢复；组队已按 MVP 模型重新实现。
+健康检查保留 `GET /healthz` 和 `GET /health`。旧注册密码、手动分配/撤回与公开大屏接口尚未恢复；组队与赛程积分已按 MVP 模型重新实现。
 
 ## 验证
 
@@ -117,7 +137,7 @@ npm run test:e2e
 
 Node 检查覆盖领域、真实 HTTP、权限、并发领取、导入保护和文件数据库重启。Playwright 用真实前后端跑两类页面及异常恢复，覆盖 1365×768 桌面和 390×844 窄屏。其独立数据库为 `.local-data/minimal-e2e-v3.db`，每个浏览器用例清理该测试库，不能放入真实数据。截图和运行信息位于 `output/playwright/minimal-demo/`。
 
-macOS 浏览器测试默认使用本机 Chrome；CI 使用 Playwright Chromium。当前结果为 52 项 Node 检查、9 项浏览器用例和语法检查通过，另外验证生产候选容器和无 OTP 页面。自动化中的 Cognito 响应由测试替身提供，不发送邮件；真实收信与人工提供验证码的浏览器验证单独记录。详细覆盖、发现的问题、截图与待验证项见 [demo 验证报告](docs/demo-validation.md)。
+macOS 浏览器测试默认使用本机 Chrome；CI 使用 Playwright Chromium。当前结果为 66 项 Node 检查、11 项浏览器用例和语法检查通过，覆盖组队与资源分配、参赛确认、小组赛、积分、淘汰赛和参与者赛程。自动化中的 Cognito 响应由测试替身提供，不发送邮件；真实收信与人工提供验证码的浏览器验证单独记录。历史验证记录见 [demo 验证报告](docs/demo-validation.md)，其计数为各阶段历史结果。
 
 ## 设计依据
 

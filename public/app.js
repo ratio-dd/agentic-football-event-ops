@@ -25,10 +25,28 @@ function showTeam(team) {
   $('#team-summary').textContent = members.length ? `队伍 ${team.code} · ${members.length} 人` : '';
   $('#team-members').innerHTML = members.map(member => `<li>${esc(member.email)}</li>`).join('');
 }
+function matchLabel(match) {
+  if (match.stage === 'group') return `${match.groupId} 组 · 第 ${match.round} 轮`;
+  if (match.placement === 'final') return '冠亚军决赛';
+  if (match.placement === 'third_place') return '三四名决赛';
+  return `淘汰赛第 ${match.round} 轮`;
+}
+function showCompetition(competition) {
+  const panel = $('#schedule-panel');
+  panel.hidden = !competition?.qualified;
+  if (!competition?.qualified) return;
+  const tournament = competition.tournament;
+  if (!tournament) { $('#schedule-summary').textContent = '已确认参赛，等待工作人员生成赛程。'; $('#schedule-body').innerHTML = ''; return; }
+  $('#schedule-summary').textContent = tournament.status === 'knockout' ? '小组赛已完成，进入淘汰赛。' : `小组赛进行中${tournament.currentGroupRound ? ` · 当前第 ${tournament.currentGroupRound} 轮` : ''}`;
+  const standings = tournament.group?.standings?.length ? `<h3>${esc(tournament.group.id)} 组积分</h3><table class="standings"><thead><tr><th>队伍</th><th>赛</th><th>胜</th><th>平</th><th>负</th><th>净胜</th><th>分</th></tr></thead><tbody>${tournament.group.standings.map(row => `<tr><td>${esc(row.label)}</td><td>${row.played}</td><td>${row.won}</td><td>${row.drawn}</td><td>${row.lost}</td><td>${row.goalDifference > 0 ? '+' : ''}${row.goalDifference}</td><td>${row.points}</td></tr>`).join('')}</tbody></table>` : '';
+  const matches = tournament.matches.length ? `<h3>对阵</h3><ul class="match-list">${tournament.matches.map(match => `<li><span>${esc(matchLabel(match))}</span><strong>${esc(match.teamALabel)} vs ${esc(match.teamBLabel)}</strong><em>${match.status === 'completed' ? `${match.scoreA} : ${match.scoreB}` : '待进行'}</em></li>`).join('')}</ul>` : '';
+  $('#schedule-body').innerHTML = standings + matches || '<p class="hint">淘汰赛对阵尚未生成。</p>';
+}
 function showIdentity(view) {
   $('#auth-panel').hidden = true; $('#participant-panel').hidden = false;
   $('#participant-email').textContent = view.participant.email;
   showTeam(view.team);
+  showCompetition(view.competition);
   clearInterval(timer);
 }
 function resourceState(text, label) {
