@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { ConflictError, NotFoundError, ValidationError } from './errors.js';
 import { getEventConfig } from '../config/event-config.js';
+import { competitionPlan } from './competition-plan.js';
 
 function now() { return new Date().toISOString(); }
 function audit(db, eventId, action, detail, teamId = null) {
@@ -11,7 +12,6 @@ export function teamCodeMap(db, eventId) {
   return new Map(db.prepare('SELECT id, code, qualified_at AS qualifiedAt FROM teams WHERE event_id = ?').all(eventId)
     .map(team => [team.id, team]));
 }
-function nextPowerOfTwo(value) { let result = 1; while (result < value) result *= 2; return result; }
 function groupLabel(index) { let value = index + 1, label = ''; while (value > 0) { value -= 1; label = String.fromCharCode(65 + (value % 26)) + label; value = Math.floor(value / 26); } return label; }
 
 function tournamentRow(db, eventId) {
@@ -125,6 +125,7 @@ export function freezeRoster(db, eventId, input = {}) {
     wanted = qualified.filter(team => unique.includes(team.id));
   }
   if (wanted.length < rules.minTeams || wanted.length > rules.maxTeams) throw new ValidationError(`参赛名单须为 ${rules.minTeams}–${rules.maxTeams} 支已确认参赛的队伍`);
+  competitionPlan(rules, wanted.length);
   db.exec('BEGIN IMMEDIATE');
   try {
     const stamp = now();
@@ -180,7 +181,8 @@ export function generateGroups(db, eventId) {
   if (frozen.length < rules.minTeams || frozen.length > rules.maxTeams) throw new ConflictError(`请先冻结 ${rules.minTeams}–${rules.maxTeams} 支参赛队伍`, 409);
   const stale = frozen.find(team => !db.prepare('SELECT 1 FROM teams WHERE event_id = ? AND id = ? AND qualified_at IS NOT NULL').get(eventId, team.id));
   if (stale) throw new ConflictError('冻结名单中的队伍已不在参赛确认状态，请解除冻结后重新确认', 409);
-  const groupCount = nextPowerOfTwo(Math.ceil(frozen.length / rules.maxTeamsPerGroup));
+  const plan = competitionPlan(rules, frozen.length);
+  const groupCount = plan.groupCount;
   const groups = Array.from({ length: groupCount }, (_, index) => ({ id: groupLabel(index), position: index + 1, teamIds: [] }));
   frozen.forEach((team, index) => groups[index % groupCount].teamIds.push(team.id));
   db.exec('BEGIN IMMEDIATE');
@@ -257,16 +259,21 @@ export function generateKnockout(db, eventId) {
   if (db.prepare("SELECT 1 FROM matches WHERE event_id = ? AND stage = 'knockout' LIMIT 1").get(eventId)) throw new ConflictError('淘汰赛已生成', 409);
   const allMatches = matchRows(db, eventId);
   if (allMatches.some(match => match.stage === 'group' && match.status !== 'completed')) throw new ConflictError('请先录入全部小组赛结果', 409);
+  const frozenCount = db.prepare('SELECT count(*) AS n FROM competition_teams WHERE event_id = ?').get(eventId).n;
+  const plan = competitionPlan(tournament.rules, frozenCount);
+  if (tournament.groupCount !== plan.groupCount || tournament.qualifiersPerGroup !== plan.qualifiersPerGroup) {
+    throw new ConflictError('赛程的分组规则快照不一致，请作废赛程后重新生成', 409);
+  }
   const codes = teamCodeMap(db, eventId);
   const qualifiers = [];
   const groups = groupRows(db, eventId);
   for (const groupId of [...new Set(groups.map(row => row.id))]) {
     qualifiers.push(...standingsFor(db, eventId, tournament, groupId, codes).slice(0, tournament.qualifiersPerGroup).map(row => row.teamId));
   }
-  if (qualifiers.length < 2) throw new ConflictError('晋级队伍不足', 409);
+  if (qualifiers.length !== plan.totalQualifiers) throw new ConflictError('晋级队伍数量与规则不一致，请核对小组赛结果', 409);
   let bracketSize = 1; while (bracketSize < qualifiers.length) bracketSize *= 2;
-  const seeds = [...qualifiers, ...Array(Math.max(0, bracketSize - qualifiers.length)).fill(null)];
-  if (seeds.some(seed => seed === null)) throw new ConflictError('晋级队伍数量不足以生成完整淘汰赛', 409);
+  if (bracketSize !== qualifiers.length) throw new ConflictError('晋级队伍数量不足以生成完整淘汰赛', 409);
+  const seeds = [...qualifiers];
   const totalRounds = Math.max(1, Math.log2(bracketSize));
   db.exec('BEGIN IMMEDIATE');
   try {

@@ -40,7 +40,7 @@ function sendJson(response, status, data) {
   response.end(status === 204 ? '' : JSON.stringify(data));
 }
 const escapeHtml = value => String(value ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
-function renderHtmlTemplate(content, config) {
+export function renderHtmlTemplate(content, config) {
   const data = {
     brand: config.brand, labels: config.labels, theme: config.theme, features: config.features, competition: config.competition,
     copy: Object.fromEntries(Object.entries(config.copy).map(([key, value]) => [key, resolveCopy(value, config)])),

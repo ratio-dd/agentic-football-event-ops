@@ -1,9 +1,10 @@
 import { ConflictError, NotFoundError, ValidationError } from '../domain/errors.js';
+import { hasValidCompetitionPlan, validateCompetitionRules } from '../domain/competition-plan.js';
 
 export const LABEL_KEYS = [
   'workshop', 'portal', 'teamCode', 'eventCode', 'tutorial', 'resource', 'team', 'staff',
   'participantResources', 'participantLogin', 'myTeam', 'mySchedule', 'teamManagement',
-  'competition', 'eventSettings', 'display', 'displayOverview', 'displayBracket', 'displayBracketTitle',
+  'staffArea', 'competition', 'eventSettings', 'display', 'displayOverview', 'displayBracket', 'displayBracketTitle',
 ];
 export const COPY_KEYS = [
   'participantIntro', 'loginIntro', 'emailLoginIntro', 'teamNote', 'footerNote',
@@ -41,6 +42,7 @@ export function defaultEventConfig(eventName = 'Agentic Football') {
       myTeam: '我的队伍',
       mySchedule: '我的赛程',
       teamManagement: '组队管理',
+      staffArea: '工作人员后台',
       competition: '赛程与积分',
       eventSettings: '活动配置',
       display: '现场大屏',
@@ -210,6 +212,8 @@ export function validateEventConfig(input, base = defaultEventConfig()) {
   config.competition.points.loss = intField(config.competition.points.loss, 'competition.points.loss', 0, 10);
   config.competition.allowGroupDraw = booleanField(config.competition.allowGroupDraw, 'competition.allowGroupDraw');
   config.competition.thirdPlace = booleanField(config.competition.thirdPlace, 'competition.thirdPlace');
+  validateCompetitionRules(config.competition);
+  if (!hasValidCompetitionPlan(config.competition)) throw new ValidationError('competition 配置无法生成有效赛程：请在队伍数范围内至少有一组规则能分成每组至少 2 队，且晋级总数是 2 的幂');
   return config;
 }
 

@@ -1,6 +1,27 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
+import { defaultEventConfig } from '../src/config/event-config.js';
+
+test('all HTML template placeholders resolve with the default config', () => {
+  const config = defaultEventConfig();
+  const data = { brand: config.brand, labels: config.labels, theme: config.theme, features: config.features, competition: config.competition, copy: config.copy };
+  const resolve = path => path.split('.').reduce((value, part) => value && typeof value === 'object' ? value[part] : undefined, data);
+  for (const file of ['public/index.html', 'public/admin.html', 'public/display.html', 'public/demo-destination.html']) {
+    const html = readFileSync(file, 'utf8');
+    const unresolved = [...html.matchAll(/\{\{\s*([\w.]+)\s*\}\}/g)].map(match => match[1]).filter(path => resolve(path) === undefined);
+    assert.deepEqual(unresolved, [], `${file} has unresolved placeholders`);
+  }
+});
+
+test('renderHtmlTemplate removes every known placeholder from all pages', async () => {
+  const { renderHtmlTemplate } = await import('../src/server.js');
+  const config = defaultEventConfig();
+  for (const file of ['public/index.html', 'public/admin.html', 'public/display.html', 'public/demo-destination.html']) {
+    const html = renderHtmlTemplate(readFileSync(file, 'utf8'), config);
+    assert.equal(html.includes('{{'), false, `${file} still has a placeholder after render`);
+  }
+});
 test('V10 pages add team management, competition and a read-only public display', () => {
   const participant = readFileSync('public/index.html', 'utf8'), staff = readFileSync('public/admin.html', 'utf8');
   const displayHtml = readFileSync('public/display.html', 'utf8'), displayJs = readFileSync('public/display.js', 'utf8');

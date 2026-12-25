@@ -19,10 +19,16 @@ test('config API updates public templates, theme CSS, public config and feature 
   const publicConfig = await fetch(h.base + '/api/config');
   assert.equal(publicConfig.status, 200);
   const configData = await publicConfig.json();
+  assert.deepEqual(Object.keys(configData.event), ['name']);
   assert.equal(configData.event.name, 'Community Lab');
+  assert.equal(JSON.stringify(configData).includes('workshop.example.test'), false);
+  assert.equal(JSON.stringify(configData).includes('EVENT-1'), false);
   assert.equal(configData.config.brand.name, 'Community Lab');
   assert.equal(configData.config.labels.workshop, 'Lab');
   assert.equal(configData.config.features.display, false);
+  const staffHtml = await (await fetch(h.base + '/staff')).text();
+  assert.equal(staffHtml.includes('{{'), false);
+  assert.match(staffHtml, /<title>工作人员后台 · Community Lab<\/title>/);
   const css = await (await fetch(h.base + '/theme.css')).text();
   assert.match(css, /--event-primary:#224466/);
   const html = await (await fetch(h.base + '/')).text();

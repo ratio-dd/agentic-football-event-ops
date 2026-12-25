@@ -2,11 +2,14 @@ import { timingSafeEqual } from 'node:crypto';
 import { ensureParticipant } from '../domain/participant.js';
 import { claimResource } from '../domain/resource.js';
 import { AuthenticationError, DomainError } from '../domain/errors.js';
-import { participantEventView, eventView } from './participant.js';
+import { participantEventView } from './participant.js';
 import { getEventConfig, publicConfig } from '../config/event-config.js';
 
 export async function authRoutes({ db, eventId, otp, emailEntry, authMode, sessions, adminPassword, request, response, method, pathname, body }) {
-  if (method === 'GET' && pathname === '/api/config') return { status: 200, data: { event: eventView(db, eventId), authMode, config: publicConfig(getEventConfig(db, eventId)) } };
+  if (method === 'GET' && pathname === '/api/config') {
+    const config = getEventConfig(db, eventId);
+    return { status: 200, data: { event: { name: config.brand.name }, authMode, config: publicConfig(config) } };
+  }
   if (!emailEntry && method === 'POST' && pathname === '/api/auth/otp/request') return { status: 200, data: await otp.request(body.email) };
   if (method === 'POST' && ((emailEntry && pathname === '/api/auth/email') || (!emailEntry && pathname === '/api/auth/otp/verify'))) {
     const email = emailEntry ? body.email : (await otp.verify(body.challengeId, body.code)).verifiedEmail;
