@@ -43,7 +43,9 @@ test('V10 removed routes and assets are inaccessible; body and same-origin check
     assert.equal((await staff.call(path, {})).status, 404, path);
   }
   assert.equal((await staff.call('/api/auth/otp/request', { email: 'a@example.test' }, { origin: 'https://unrelated.test' })).status, 403);
-  assert.equal((await staff.call('/api/unknown', { csv: 'x'.repeat(70_000) })).status, 413);
+  const tooLarge = await staff.call('/api/unknown', { csv: 'x'.repeat(70_000) });
+  assert.equal(tooLarge.status, 413);
+  assert.match(tooLarge.data.error.message, /请求内容过大/);
   assert.equal((await staff.call('/api/auth/otp/request', [], {})).status, 400);
   assert.equal((await staff.call('/api/auth/otp/request', null)).status, 400);
   assert.equal((await fetch(h.base + '/api/auth/otp/request', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{broken' })).status, 400);

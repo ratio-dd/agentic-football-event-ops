@@ -13,9 +13,14 @@ export function seedEvent(db, { name = process.env.EVENT_NAME, tutorialUrl = pro
   return DEFAULT_EVENT_ID;
 }
 export function nextTeamCode(db, eventId) {
-  const existing = new Set(db.prepare('SELECT code FROM teams WHERE event_id = ?').all(eventId).map(row => row.code));
-  let number = existing.size + 1;
-  let code = `T-${String(number).padStart(3, '0')}`;
-  while (existing.has(code)) { number += 1; code = `T-${String(number).padStart(3, '0')}`; }
+  const row = db.prepare('SELECT next_team_seq AS next FROM events WHERE id = ?').get(eventId);
+  let next = row?.next || 1;
+  const exists = db.prepare('SELECT 1 FROM teams WHERE event_id = ? AND code = ?');
+  let code;
+  do {
+    code = `T-${String(next).padStart(3, '0')}`;
+    next += 1;
+  } while (exists.get(eventId, code));
+  db.prepare('UPDATE events SET next_team_seq = ? WHERE id = ?').run(next, eventId);
   return code;
 }

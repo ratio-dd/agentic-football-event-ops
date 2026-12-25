@@ -19,7 +19,8 @@ function oldDatabase(t, resources = true) {
 }
 test('v1 migration preserves participant, Team, resource and completion while extracting common configuration', t => {
   const file = oldDatabase(t); let db = openDatabase(file);
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 6);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 7);
+  assert.equal(db.prepare('SELECT next_team_seq FROM events WHERE id = ?').get(eventId).next_team_seq, 1);
   assert.equal(db.prepare('SELECT completed_at FROM participants').get().completed_at, 'completed');
   const resource = resourceForTeam(db, eventId, 'team-existing');
   assert.equal(resource.id, 'resource-existing'); assert.equal(resource.gamePortalCode, 'TEAM-A'); assert.equal(resource.workshopCode, 'EVENT');
@@ -53,7 +54,7 @@ test('v2 migration binds claimed and spare codes to the original entry and survi
   db.prepare('INSERT INTO resources VALUES (?,?,?,?,?,?)').run('r1', eventId, 'A', 't', 'then', 'then');
   db.prepare('INSERT INTO resources VALUES (?,?,?,?,?,?)').run('r2', eventId, 'B', null, null, 'then'); db.close();
   db = openDatabase(file);
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 6);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 7);
   assert.equal(db.prepare('SELECT count(DISTINCT workshop_id) n FROM resources').get().n, 1);
   const claimed = resourceForTeam(db, eventId, 't');
   assert.equal(claimed.workshopUrl, 'https://old.test/'); assert.equal(claimed.workshopCode, 'OLD'); assert.equal(claimed.id, 'r1');
@@ -65,7 +66,7 @@ test('v2 migration binds claimed and spare codes to the original entry and survi
 test('v3 migration keeps participant and resource data while allowing a shared Team', t => {
   const file = oldDatabase(t), db = openDatabase(file);
   t.after(() => db.close());
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 6);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 7);
   db.prepare('INSERT INTO participants (id,event_id,team_id,email,created_at) VALUES (?,?,?,?,?)').run('participant-second', eventId, 'team-existing', 'second@example.test', 'then');
   assert.equal(db.prepare('SELECT count(*) n FROM participants WHERE team_id = ?').get('team-existing').n, 2);
   assert.equal(db.prepare('SELECT id FROM participants WHERE id = ?').get('participant-existing').id, 'participant-existing');

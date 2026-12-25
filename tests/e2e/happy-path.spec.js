@@ -9,7 +9,7 @@ function csv(base, count = 2, longCode = false) {
 test.beforeEach(() => {
   // Only the dedicated E2E database is reset. No application reset endpoint exists.
   const db = openDatabase('.local-data/minimal-e2e-v3.db');
-  db.exec("BEGIN IMMEDIATE; DELETE FROM audit_log; DELETE FROM matches; DELETE FROM tournament_group_teams; DELETE FROM tournament_groups; DELETE FROM tournaments; DELETE FROM competition_teams; DELETE FROM competitions; DELETE FROM resources; DELETE FROM participants; DELETE FROM teams; DELETE FROM workshops WHERE position > 1; UPDATE workshops SET url = '', code = ''; UPDATE events SET game_portal_url = '', tutorial_url = '', config_json = '{}', name = 'Agentic Football'; COMMIT"); db.close();
+  db.exec("BEGIN IMMEDIATE; DELETE FROM audit_log; DELETE FROM matches; DELETE FROM tournament_group_teams; DELETE FROM tournament_groups; DELETE FROM tournaments; DELETE FROM competition_teams; DELETE FROM competitions; DELETE FROM resources; DELETE FROM participants; DELETE FROM teams; DELETE FROM workshops WHERE position > 1; UPDATE workshops SET url = '', code = ''; UPDATE events SET game_portal_url = '', tutorial_url = '', config_json = '{}', name = 'Agentic Football', next_team_seq = 1; COMMIT"); db.close();
 });
 async function staffLogin(page) {
   await page.goto('/admin'); await page.getByLabel('密码', { exact: true }).fill('admin-password');

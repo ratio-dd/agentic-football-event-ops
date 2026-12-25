@@ -16,9 +16,14 @@ export function createRequestGuard({ now = Date.now, trustProxy = false, otpPerM
     if (!bucket || bucket.until <= time) {
       if (buckets.size >= maxBuckets) {
         for (const [id, entry] of buckets) if (entry.until <= time) buckets.delete(id);
-        if (buckets.size >= maxBuckets && !buckets.has(key)) throw new DomainError('请求较多，请稍后重试', 429, 'RATE_LIMIT');
+      }
+      while (buckets.size >= maxBuckets) {
+        if (buckets.has(key)) buckets.delete(key);
+        else buckets.delete(buckets.keys().next().value);
       }
       bucket = { count: 0, until: time + windowMs }; buckets.set(key, bucket);
+    } else {
+      buckets.delete(key); buckets.set(key, bucket);
     }
     if (bucket.count >= limit) throw new DomainError('请求较多，请稍后重试', 429, 'RATE_LIMIT');
     bucket.count++;

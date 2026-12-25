@@ -82,6 +82,7 @@ export function moveTeamMembers(db, eventId, sourceTeamId, input = {}) {
     const target = requireTeam(db, eventId, input.targetTeamId);
     ensureTeamsUnlocked(db, eventId, [source.id, target.id]);
     const remaining = source.members.length - ids.length;
+    if (remaining === 0 && source.qualifiedAt) throw new ConflictError('该队已确认参赛，请先取消参赛确认后再移出全部成员', 409);
     const update = db.prepare('UPDATE participants SET team_id = ? WHERE event_id = ? AND team_id = ? AND id = ?');
     for (const id of ids) {
       if (update.run(target.id, eventId, source.id, id).changes !== 1) throw new ConflictError('队伍成员正在变化，请刷新后重试');

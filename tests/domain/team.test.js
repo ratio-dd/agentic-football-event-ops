@@ -4,6 +4,7 @@ import { openDatabase } from '../../src/db/sqlite.js';
 import { ensureParticipant } from '../../src/domain/participant.js';
 import { claimResource } from '../../src/domain/resource.js';
 import { dissolveTeam, moveTeamMembers, recentTeamAudit, splitTeamMembers, teamView } from '../../src/domain/team.js';
+import { setQualification } from '../../src/domain/competition.js';
 import { eventId, seedResources } from '../helpers.js';
 
 function fixture(t, stock = 5) {
@@ -84,6 +85,28 @@ test('dissolving a multi-member team leaves one member with original resource an
   assert.ok(result.newTeams.every(team => team.members.length === 1 && team.resource));
   assert.equal(teamCount(db), 3);
   assert.equal(recentTeamAudit(db, eventId)[0].action, 'team.dissolve');
+});
+
+test('team codes are never reused after a team is emptied', t => {
+  const db = fixture(t), a = join(db, 'a@example.test'), b = join(db, 'b@example.test');
+  const bCode = teamView(db, eventId, b.teamId).code;
+  assert.equal(teamView(db, eventId, a.teamId).code, 'T-001');
+  assert.equal(bCode, 'T-002');
+  moveTeamMembers(db, eventId, b.teamId, { memberIds: [b.participant.id], targetTeamId: a.teamId });
+  const c = join(db, 'c@example.test');
+  assert.equal(teamView(db, eventId, c.teamId).code, 'T-003');
+  assert.notEqual(teamView(db, eventId, c.teamId).code, bCode);
+});
+
+test('cannot silently drop qualification by moving every member out of a confirmed team', t => {
+  const db = fixture(t), a = join(db, 'a@example.test'), b = join(db, 'b@example.test');
+  setQualification(db, eventId, a.teamId, true);
+  assert.throws(() => moveTeamMembers(db, eventId, a.teamId, { memberIds: [a.participant.id], targetTeamId: b.teamId }), /已确认参赛/);
+  assert.ok(teamView(db, eventId, a.teamId));
+  assert.ok(teamView(db, eventId, a.teamId).qualifiedAt);
+  setQualification(db, eventId, a.teamId, false);
+  moveTeamMembers(db, eventId, a.teamId, { memberIds: [a.participant.id], targetTeamId: b.teamId });
+  assert.equal(teamView(db, eventId, a.teamId), null);
 });
 
 test('team operations reject invalid membership and roll back atomically on failure', t => {
