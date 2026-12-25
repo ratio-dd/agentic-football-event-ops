@@ -123,6 +123,10 @@ test('knockout seeds top two per group, creates final and third-place, and locks
   recordResult(db, eventId, third.id, { scoreA: 1, scoreB: 0 });
   assert.throws(() => advanceKnockoutRound(db, eventId), /已全部完成/);
   assert.equal(publicTournament(db, eventId).knockoutMatches.find(match => match.placement === 'final').winnerId, semis[0].teamAId);
+  const participantView = participantCompetitionView(db, eventId, final.teamAId);
+  const matchIds = participantView.tournament.matches.map(match => match.id);
+  assert.equal(new Set(matchIds).size, matchIds.length);
+  assert.equal(matchIds.filter(id => id === final.id).length, 1);
 });
 
 test('voiding a tournament removes matches and unfreezes roster while keeping qualifications', t => {

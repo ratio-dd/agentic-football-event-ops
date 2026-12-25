@@ -82,7 +82,7 @@ export function participantCompetitionView(db, eventId, teamId) {
   const tournament = publicTournament(db, eventId);
   if (!tournament) return { qualified: true, tournament: null };
   const group = tournament.groups.find(candidate => candidate.teamIds.includes(teamId)) || null;
-  const matches = [...tournament.matches, ...tournament.knockoutMatches].filter(match => match.teamAId === teamId || match.teamBId === teamId);
+  const matches = tournament.matches.filter(match => match.teamAId === teamId || match.teamBId === teamId);
   return { qualified: true, tournament: { status: tournament.status, currentGroupRound: tournament.currentGroupRound, currentKnockoutRound: tournament.currentKnockoutRound, group, matches } };
 }
 
