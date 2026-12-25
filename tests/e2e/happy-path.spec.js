@@ -426,7 +426,24 @@ test('staff runs qualification, group stage, knockout and participant sees sched
       await expect(display.getByText('工作人员后台')).toHaveCount(0);
       await expect(display.getByText('保存赛果')).toHaveCount(0);
       await evidence(display, testInfo, 'display-overview', 'display');
+      await display.setViewportSize({ width: 390, height: 844 });
+      await expect(display.locator('.display-grid')).toBeVisible();
+      expect(await display.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      expect(await display.locator('.display-group td').first().evaluate(cell => getComputedStyle(cell).display)).toBe('table-cell');
+      await display.getByRole('button', { name: '淘汰赛对阵图', exact: true }).click();
+      await expect(display.locator('.bracket-round')).toHaveCount(2);
+      expect(await display.locator('.bracket-round').first().evaluate(card => card.getBoundingClientRect().width <= innerWidth)).toBe(true);
+      await evidence(display, testInfo, 'display-mobile', 'display');
     } finally { await displayContext.close(); }
+    await s.admin.setViewportSize({ width: 390, height: 844 });
+    await s.admin.locator('#refresh').click(); await expect(s.admin.locator('#refresh')).toBeEnabled();
+    expect(await s.admin.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await expect(s.admin.locator('.competition-match')).toHaveCount(2);
+    await pages[0].setViewportSize({ width: 390, height: 844 });
+    await pages[0].reload();
+    await expect(pages[0].locator('#schedule-panel')).toBeVisible();
+    expect(await pages[0].evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    expect(await pages[0].locator('.standings td').first().evaluate(cell => getComputedStyle(cell).display)).toBe('table-cell');
     await evidence(s.admin, testInfo, 'competition-mobile', 'staff');
   } finally { await Promise.all(extraContexts.map(context => context.close())); await s.close(); }
 });
