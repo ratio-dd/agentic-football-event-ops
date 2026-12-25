@@ -2,11 +2,12 @@ import { ConflictError, NotFoundError, ValidationError } from './errors.js';
 import { getEventConfig } from '../config/event-config.js';
 
 export function eventView(db, eventId) {
-  const event = db.prepare('SELECT id, name, tutorial_url AS tutorialUrl, game_portal_url AS gamePortalUrl FROM events WHERE id = ?').get(eventId);
-  if (!event) throw new NotFoundError('活动不存在');
-  const labels = getEventConfig(db, eventId).labels;
+  const config = getEventConfig(db, eventId);
+  const row = db.prepare('SELECT id, name, tutorial_url AS tutorialUrl, game_portal_url AS gamePortalUrl FROM events WHERE id = ?').get(eventId);
+  if (!row) throw new NotFoundError('活动不存在');
+  const event = { ...row, name: config.brand.name };
   const workshops = db.prepare('SELECT id, position, url AS workshopUrl, code AS workshopCode FROM workshops WHERE event_id = ? ORDER BY position').all(eventId)
-    .map(workshop => ({ ...workshop, label: `${labels.workshop} ${workshop.position}` }));
+    .map(workshop => ({ ...workshop, label: `${config.labels.workshop} ${workshop.position}` }));
   return { ...event, workshops, resourcesReady: Boolean(event.gamePortalUrl && workshops.some(w => w.workshopUrl)) };
 }
 export function urlField(value, label) {

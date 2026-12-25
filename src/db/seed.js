@@ -8,8 +8,7 @@ export function seedEvent(db, { name = process.env.EVENT_NAME, tutorialUrl = pro
   }
   db.prepare('INSERT OR IGNORE INTO events (id, name, tutorial_url, created_at) VALUES (?, ?, ?, ?)')
     .run(DEFAULT_EVENT_ID, name || defaultEventConfig().brand.name, tutorialUrl || '', new Date().toISOString());
-  if (name !== undefined) db.prepare('UPDATE events SET name = ? WHERE id = ?').run(name, DEFAULT_EVENT_ID);
-  // Tutorial is seeded only on creation; staff changes must survive restarts.
+  // Event name and tutorial are seeded only on creation; staff changes and config updates must survive restarts.
   db.prepare('INSERT OR IGNORE INTO workshops (id, event_id, position) VALUES (?, ?, 1)').run(`${DEFAULT_EVENT_ID}:workshop-1`, DEFAULT_EVENT_ID);
   return DEFAULT_EVENT_ID;
 }

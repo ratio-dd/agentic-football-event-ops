@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join as joinPath } from 'node:path';
 import { openDatabase } from '../../src/db/sqlite.js';
+import { eventView } from '../../src/domain/event.js';
 import { ensureParticipant } from '../../src/domain/participant.js';
 import { claimResource } from '../../src/domain/resource.js';
 import { advanceGroupRound, competitionView, freezeRoster, generateGroups, generateKnockout, recordResult, setQualification } from '../../src/domain/competition.js';
@@ -47,6 +51,21 @@ test('partial config updates merge, persist, sync event name and reject invalid 
   assert.throws(() => updateEventConfig(db, eventId, { competition: { minTeams: 10, maxTeams: 4 } }), /不能小于/);
   assert.throws(() => updateEventConfig(db, eventId, { labels: { teamCode: '' } }), /不能为空/);
   assert.equal(getEventConfig(db, eventId).theme.primary, '#123456');
+});
+
+test('staff event name and config survive a restart even when EVENT_NAME is set', t => {
+  const directory = mkdtempSync(joinPath(tmpdir(), 'afc-name-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const file = joinPath(directory, 'minimal.db');
+  let db = openDatabase(file, { name: 'Env Name' });
+  t.after(() => { try { db.close(); } catch { /* already closed */ } });
+  assert.equal(eventView(db, eventId).name, 'Env Name');
+  updateEventConfig(db, eventId, { brand: { name: 'Community Lab' } });
+  db.close();
+  db = openDatabase(file, { name: 'Env Override' });
+  assert.equal(eventView(db, eventId).name, 'Community Lab');
+  assert.equal(getEventConfig(db, eventId).brand.name, 'Community Lab');
+  assert.equal(db.prepare('SELECT name FROM events WHERE id = ?').get(eventId).name, 'Community Lab');
 });
 
 test('competition rules are read from config and snapshotted into the generated tournament', t => {
