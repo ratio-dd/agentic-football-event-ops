@@ -102,6 +102,34 @@ CSV 每行填写完整 Workshop URL 与对应 Team Code，同一链接可重复�
 - 淘汰赛对阵图：按轮次显示半决赛/决赛/三四名决赛卡片、比分与冠军；淘汰赛生成后默认进入该视图。
 - 仅提供“现场进程 / 淘汰赛对阵图”视图切换按钮；Staff/Admin 操作仍只在受密码保护的后台。
 
+## 活动配置（品牌、文案、主题、开关与规则）
+
+活动级配置保存在 `events.config_json`（SQLite v6），默认值只在 `src/config/event-config.js` 维护一份，代码、HTML 模板和 CSS 只引用配置，不再写死 AFC 品牌色或业务术语。当前配置由 `GET /api/config`、工作人员状态接口和 `POST /api/admin/event/config` 读写；面向人的管理界面后续补充。
+
+配置段落：
+
+| 段落 | 内容 |
+| --- | --- |
+| `brand` | 活动名称、品牌副标题；写入时同步 `events.name` |
+| `labels` | `workshop`、`portal`、`teamCode`、`eventCode`、`tutorial`、`staff` 等术语 |
+| `copy` | 参与者/工作人员页面、资源卡片、导入说明和大屏文案；支持 `{workshop}`、`{teamCode}` 等占位符 |
+| `theme` | `primary`、`primaryDeep`、`accent`、`surface`、`text`、`muted`、`border` 等十六进制颜色；由动态 `/theme.css` 输出为 CSS 变量 |
+| `features` | `teamGrouping`、`competition`、`display`、`tutorial` 开关；关闭后对应界面隐藏，相关接口返回 409/404 |
+| `competition` | `minTeams`、`maxTeams`、`maxTeamsPerGroup`、`qualifiersPerGroup`、`points`、`allowGroupDraw`、`thirdPlace` |
+
+HTML 页面使用 `{{brand.name}}`、`{{labels.workshop}}`、`{{copy.completionCriterion}}` 等占位符，服务端在返回页面前用配置替换；CSS 中的品牌颜色全部改成 `var(--event-*)`。赛程生成时把当时的比赛规则快照写入 tournament，之后修改事件配置不会改变已生成赛程；已有赛程时禁止修改比赛规则。
+
+```json
+{
+  "brand": { "name": "社区实验室", "label": "Workshop" },
+  "labels": { "workshop": "Workshop", "portal": "Player Portal", "teamCode": "Team Code", "eventCode": "Event Code" },
+  "copy": { "participantIntro": "先完成 {workshop}，再进入 {portal}。" },
+  "theme": { "primary": "#0f3d2e", "accent": "#c6f36b" },
+  "features": { "teamGrouping": true, "competition": true, "display": true, "tutorial": true },
+  "competition": { "minTeams": 4, "maxTeams": 32, "maxTeamsPerGroup": 4, "qualifiersPerGroup": 2, "points": { "win": 3, "draw": 1, "loss": 0 }, "allowGroupDraw": true, "thirdPlace": true }
+}
+```
+
 ## 当前接口
 
 | 接口 | 用途 |
@@ -117,6 +145,7 @@ CSV 每行填写完整 Workshop URL 与对应 Team Code，同一链接可重复�
 | `POST /api/me/resource` | 重新取回或领取自己的资源，可重复调用 |
 | `GET /api/admin/state` | 工作人员查看活动配置、统一库存、名单、队伍与最近组队记录 |
 | `POST /api/admin/event` | 工作人员原子保存 `workshops` 列表与公共 `gamePortalUrl` |
+| `POST /api/admin/event/config` | 部分更新活动品牌、文案、主题、功能开关与比赛规则 |
 | `POST /api/admin/resources/import` | 提交 `csv` 和所选 `workshopId`，整批导入绑定资源 |
 | `POST /api/admin/participants/:id/completion` | 设置明确的 `completed: true/false` |
 | `POST /api/admin/teams/:id/move` | 把所选成员移入目标队伍，按规则保留或释放资源 |
@@ -146,7 +175,7 @@ npm run test:e2e
 
 Node 检查覆盖领域、真实 HTTP、权限、并发领取、导入保护和文件数据库重启。Playwright 用真实前后端跑两类页面及异常恢复，覆盖 1365×768 桌面和 390×844 窄屏。其独立数据库为 `.local-data/minimal-e2e-v3.db`，每个浏览器用例清理该测试库，不能放入真实数据。截图和运行信息位于 `output/playwright/minimal-demo/`。
 
-macOS 浏览器测试默认使用本机 Chrome；CI 使用 Playwright Chromium。当前结果为 67 项 Node 检查、11 项浏览器用例和语法检查通过，覆盖组队与资源分配、参赛确认、小组赛、积分、淘汰赛、参与者赛程与公开只读大屏。自动化中的 Cognito 响应由测试替身提供，不发送邮件；真实收信与人工提供验证码的浏览器验证单独记录。历史验证记录见 [demo 验证报告](docs/demo-validation.md)，其计数为各阶段历史结果。
+macOS 浏览器测试默认使用本机 Chrome；CI 使用 Playwright Chromium。当前结果为 71 项 Node 检查、11 项浏览器用例和语法检查通过，覆盖活动配置、组队与资源分配、参赛确认、小组赛、积分、淘汰赛、参与者赛程与公开只读大屏。自动化中的 Cognito 响应由测试替身提供，不发送邮件；真实收信与人工提供验证码的浏览器验证单独记录。历史验证记录见 [demo 验证报告](docs/demo-validation.md)，其计数为各阶段历史结果。
 
 ## 设计依据
 

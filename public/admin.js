@@ -1,4 +1,4 @@
-import { $, api, message, escapeHtml as esc, resourceCards, installCopy, loadConfig } from './shared.js';
+import { $, api, message, escapeHtml as esc, resourceCards, installCopy, loadConfig, runtimeEventConfig, copyText, setRuntimeConfig } from './shared.js';
 installCopy();
 let participants = [], teams = [], teamAudit = [], competition = null, loaded = false, loading = false, listError = false, epoch = 0;
 let settingsDirty = false, settingsRevision = 0, refreshRun = 0;
@@ -10,7 +10,7 @@ function readWorkshopSettings() {
 function renderWorkshopSettings(workshops) {
   $('#workshop-settings').innerHTML = workshops.map((w, index) => {
     const urlId = index === 0 ? 'workshop-url' : `workshop-url-${w.id}`, codeId = index === 0 ? 'workshop-code' : `workshop-code-${w.id}`;
-    return `<fieldset class="workshop-setting" data-workshop="${esc(w.id)}" data-position="${w.position}" ><legend>Workshop 入口</legend><div class="settings-fields"><div><label for="${esc(urlId)}">Workshop URL</label><input id="${esc(urlId)}" data-workshop-url type="url" ${w.workshopUrl ? 'required' : ''} maxlength="2048" autocomplete="off" value="${esc(w.workshopUrl)}"></div><div><label for="${esc(codeId)}">Event Code（可选）</label><input id="${esc(codeId)}" data-workshop-code type="text" maxlength="256" autocomplete="off" value="${esc(w.workshopCode)}"><p class="hint">URL 已带 Code 时留空，参与者页面就不显示复制。</p></div></div></fieldset>`;
+    return `<fieldset class="workshop-setting" data-workshop="${esc(w.id)}" data-position="${w.position}" ><legend>${esc(copyText('workshopEntryLabel'))}</legend><div class="settings-fields"><div><label for="${esc(urlId)}">${esc(copyText('workshopUrlLabel'))}</label><input id="${esc(urlId)}" data-workshop-url type="url" ${w.workshopUrl ? 'required' : ''} maxlength="2048" autocomplete="off" value="${esc(w.workshopUrl)}"></div><div><label for="${esc(codeId)}">${esc(copyText('eventCodeOptionalLabel'))}</label><input id="${esc(codeId)}" data-workshop-code type="text" maxlength="256" autocomplete="off" value="${esc(w.workshopCode)}"><p class="hint">URL 已带 Code 时留空，参与者页面就不显示复制。</p></div></div></fieldset>`;
   }).join('');
 }
 function showLogin(text = '') {
@@ -20,8 +20,9 @@ function showLogin(text = '') {
   $('#participants').replaceChildren(); $('#resource-file').value = ''; message($('#import-message'));
   $('#team-list').replaceChildren(); $('#team-audit').replaceChildren(); message($('#team-message'));
   $('#competition-body').replaceChildren(); message($('#competition-message'));
-  $('#team-panel').hidden = true; $('#toggle-teams').setAttribute('aria-expanded', 'false'); $('#toggle-teams').textContent = '组队管理';
-  $('#competition-panel').hidden = true; $('#toggle-competition').setAttribute('aria-expanded', 'false'); $('#toggle-competition').textContent = '赛程与积分';
+  const labels = runtimeEventConfig()?.labels;
+  $('#team-panel').hidden = true; $('#toggle-teams').setAttribute('aria-expanded', 'false'); if (labels) $('#toggle-teams').textContent = labels.teamManagement;
+  $('#competition-panel').hidden = true; $('#toggle-competition').setAttribute('aria-expanded', 'false'); if (labels) $('#toggle-competition').textContent = labels.competition;
   $('#settings-form').reset(); settingsDirty = false; settingsRevision++; refreshRun++;
   editedSettings.clear();
   $('#workshop-settings').replaceChildren();
@@ -29,6 +30,13 @@ function showLogin(text = '') {
   message($('#login-message'), text, Boolean(text));
 }
 function showWorkbench() { $('#admin-auth').hidden = true; $('#admin-workbench').hidden = false; }
+function applyFeatureVisibility() {
+  const features = runtimeEventConfig().features;
+  $('#toggle-teams').hidden = !(features.teamGrouping || features.competition);
+  $('#toggle-competition').hidden = !features.competition;
+  if (!features.competition) { $('#competition-panel').hidden = true; $('#toggle-competition').setAttribute('aria-expanded', 'false'); }
+  if (!(features.teamGrouping || features.competition)) { $('#team-panel').hidden = true; $('#toggle-teams').setAttribute('aria-expanded', 'false'); }
+}
 function completionContent(person) {
   const saving = pending.has(person.id), checked = saving ? pending.get(person.id) : Boolean(person.completedAt);
   const notice = notices.get(person.id);
@@ -40,7 +48,7 @@ function render() {
   const focusType = focused?.dataset.complete ? 'complete' : 'details';
   const query = $('#email-search').value.trim().toLowerCase();
   const visible = participants.filter(person => person.email.includes(query));
-  $('#participants').innerHTML = visible.map(person => `<tr class="participant-row" data-id="${esc(person.id)}"><td class="email">${esc(person.email)}<small class="team-code">${esc(teams.find(team => team.id === person.teamId)?.code || '')}</small></td><td class="resource-cell">${person.resource ? `<code>${esc(person.resource.gamePortalCode)}</code><a class="resource-workshop" href="${esc(person.resource.workshopUrl)}" target="_blank" rel="noopener noreferrer">Workshop 链接 ↗</a><button type="button" class="text-button" data-details="${esc(person.id)}" aria-expanded="${expanded.has(person.id)}" aria-controls="detail-${esc(person.id)}">${expanded.has(person.id) ? '收起' : '查看'}</button>` : '<span class="hint">暂未分配</span>'}</td><td class="completion-cell">${completionContent(person)}</td></tr>${person.resource && expanded.has(person.id) ? `<tr id="detail-${esc(person.id)}"><td colspan="3" class="resource-detail"><div class="detail-cards">${resourceCards(person.resource)}</div></td></tr>` : ''}`).join('');
+  $('#participants').innerHTML = visible.map(person => `<tr class="participant-row" data-id="${esc(person.id)}"><td class="email">${esc(person.email)}<small class="team-code">${esc(teams.find(team => team.id === person.teamId)?.code || '')}</small></td><td class="resource-cell">${person.resource ? `<code>${esc(person.resource.gamePortalCode)}</code><a class="resource-workshop" href="${esc(person.resource.workshopUrl)}" target="_blank" rel="noopener noreferrer">${esc(copyText('workshopLinkLabel'))} ↗</a><button type="button" class="text-button" data-details="${esc(person.id)}" aria-expanded="${expanded.has(person.id)}" aria-controls="detail-${esc(person.id)}">${expanded.has(person.id) ? '收起' : '查看'}</button>` : '<span class="hint">暂未分配</span>'}</td><td class="completion-cell">${completionContent(person)}</td></tr>${person.resource && expanded.has(person.id) ? `<tr id="detail-${esc(person.id)}"><td colspan="3" class="resource-detail"><div class="detail-cards">${resourceCards(person.resource)}</div></td></tr>` : ''}`).join('');
   $('#participants-table').hidden = !visible.length;
   if (loaded && !listError) message($('#list-message'), visible.length ? '' : participants.length ? '没有找到匹配的邮箱' : '还没有参与者登录');
   $('#clear-search').hidden = !loaded || !query || Boolean(visible.length);
@@ -59,15 +67,18 @@ function updateCompletionCell(id) {
 }
 function renderTeams() {
   const teamList = $('#team-list'), auditList = $('#team-audit');
+  const config = runtimeEventConfig(); const labels = config.labels, features = config.features;
   const tournament = competition?.tournament, frozenIds = competition?.frozenTeamIds || [];
   teamList.innerHTML = teams.map(team => {
     const options = teams.filter(other => other.id !== team.id)
       .map(other => `<option value="${esc(other.id)}">${esc(other.code)}（${other.members.length} 人）</option>`).join('');
     const locked = Boolean(tournament || frozenIds.includes(team.id));
+    const groupingDisabled = locked || !features.teamGrouping;
     const members = team.members.map(member => `<li><label class="team-member"><input type="checkbox" data-team-member value="${esc(member.id)}"><span>${esc(member.email)}</span></label></li>`).join('');
     const qualificationLabel = team.qualifiedAt ? '✓ 已确认参赛' : team.resource ? '未确认参赛' : '暂无资源，不能确认参赛';
-    const qualificationButton = `<button type="button" class="button quiet" data-team-qualification="${team.qualifiedAt ? 'false' : 'true'}" ${locked || (!team.qualifiedAt && !team.resource) ? 'disabled' : ''}>${team.qualifiedAt ? '取消参赛确认' : '确认参赛'}</button>`;
-    return `<article class="team-manage-card" data-team-card="${esc(team.id)}"><header><h3>队伍 ${esc(team.code)}<small>${team.members.length} 人</small></h3><span>${team.resource ? `Team Code <code>${esc(team.resource.gamePortalCode)}</code>` : '暂无资源'}</span></header><div class="qualification-line"><span>${qualificationLabel}</span>${qualificationButton}</div><ul>${members}</ul><div class="team-actions"><select data-team-target aria-label="选择 ${esc(team.code)} 并入的目标队伍" ${!options || locked ? 'disabled' : ''}>${options || '<option value="">没有其他队伍</option>'}</select><button type="button" class="button quiet" data-team-action="move" ${!options || locked ? 'disabled' : ''}>移入所选队伍</button><button type="button" class="button quiet" data-team-action="split" ${locked ? 'disabled' : ''}>所选拆为新队</button><button type="button" class="button quiet" data-team-action="dissolve" ${team.members.length > 1 && !locked ? '' : 'disabled'}>拆为单人队</button></div></article>`;
+    const qualificationButton = `<button type="button" class="button quiet" data-team-qualification="${team.qualifiedAt ? 'false' : 'true'}" ${!features.competition || locked || (!team.qualifiedAt && !team.resource) ? 'disabled' : ''}>${team.qualifiedAt ? '取消参赛确认' : '确认参赛'}</button>`;
+    const qualificationLine = features.competition ? `<div class="qualification-line"><span>${qualificationLabel}</span>${qualificationButton}</div>` : '';
+    return `<article class="team-manage-card" data-team-card="${esc(team.id)}"><header><h3>${esc(labels.team)} ${esc(team.code)}<small>${team.members.length} 人</small></h3><span>${team.resource ? `${esc(labels.teamCode)} <code>${esc(team.resource.gamePortalCode)}</code>` : '暂无资源'}</span></header>${qualificationLine}<ul>${members}</ul><div class="team-actions"><select data-team-target aria-label="选择 ${esc(team.code)} 并入的目标队伍" ${!options || groupingDisabled ? 'disabled' : ''}>${options || '<option value="">没有其他队伍</option>'}</select><button type="button" class="button quiet" data-team-action="move" ${!options || groupingDisabled ? 'disabled' : ''}>移入所选队伍</button><button type="button" class="button quiet" data-team-action="split" ${groupingDisabled ? 'disabled' : ''}>所选拆为新队</button><button type="button" class="button quiet" data-team-action="dissolve" ${team.members.length > 1 && !groupingDisabled ? '' : 'disabled'}>拆为单人队</button></div></article>`;
   }).join('') || '<p class="hint">还没有队伍。</p>';
   auditList.innerHTML = teamAudit.length ? teamAudit.slice(0, 12).map(entry => `<li><time>${esc(new Date(entry.createdAt).toLocaleString('zh-CN', { hour12: false }))}</time><span>${esc(entry.detail)}</span></li>`).join('') : '<li class="hint">暂无操作记录</li>';
 }
@@ -76,8 +87,8 @@ function standingsTable(rows) {
 }
 function competitionMatchLabel(match) {
   if (match.stage === 'group') return `${match.groupId} 组 · 第 ${match.round} 轮`;
-  if (match.placement === 'final') return '冠亚军决赛';
-  if (match.placement === 'third_place') return '三四名决赛';
+  if (match.placement === 'final') return copyText('displayFinal');
+  if (match.placement === 'third_place') return copyText('displayThirdPlace');
   return `淘汰赛第 ${match.round} 轮`;
 }
 function competitionMatchForm(match) {
@@ -85,6 +96,8 @@ function competitionMatchForm(match) {
 }
 function renderCompetition() {
   const body = $('#competition-body'); if (!body) return;
+  const config = runtimeEventConfig(); const rules = config.competition;
+  if (!config.features.competition) { body.innerHTML = ''; return; }
   const c = competition || { frozenTeamIds: [], qualifiedTeamIds: [], tournament: null };
   const t = c.tournament, frozen = c.frozenTeamIds || [], qualified = c.qualifiedTeamIds || [];
   let status = `已确认参赛 ${qualified.length} 队 · 尚未冻结名单`;
@@ -94,7 +107,7 @@ function renderCompetition() {
   const actions = [];
   let matches = [];
   if (!t) {
-    if (!c.frozenAt) actions.push(button('freeze', `冻结参赛名单（${qualified.length} 队）`, qualified.length < 4 || qualified.length > 32));
+    if (!c.frozenAt) actions.push(button('freeze', `冻结参赛名单（${qualified.length} 队）`, qualified.length < rules.minTeams || qualified.length > rules.maxTeams));
     else { actions.push(button('generate', '生成小组赛')); actions.push(button('unfreeze', '解除名单冻结')); }
   } else {
     actions.push(button('void', '作废赛程'));
@@ -121,9 +134,12 @@ async function refresh() {
   try {
     const state = await api('/api/admin/state');
     if (started !== epoch || run !== refreshRun || settingsVersion !== settingsRevision) return;
+    if (state.config) setRuntimeConfig(state.config);
+    const labels = runtimeEventConfig().labels;
     const { total, assigned, remaining } = state.inventory;
     $('#inventory').textContent = `资源共 ${total} 份 · 已领取 ${assigned} 份 · 剩余 ${remaining} 份`;
-    $('#settings-summary').textContent = state.event.resourcesReady ? '' : !state.event.gamePortalUrl ? '请在活动配置中填写 Player Portal URL，配置完成前不会发放资源。' : '请导入包含 Workshop URL 和 Team Code 的 CSV。';
+    $('#settings-summary').textContent = state.event.resourcesReady ? '' : !state.event.gamePortalUrl ? `请在活动配置中填写 ${labels.portal} URL，配置完成前不会发放资源。` : `请导入包含 ${labels.workshop} URL 和 ${labels.teamCode} 的 CSV。`;
+    applyFeatureVisibility();
     if (!settingsDirty) {
       renderWorkshopSettings(state.event.workshops); $('#portal-url').value = state.event.gamePortalUrl; $('#tutorial-url').value = state.event.tutorialUrl;
     }
@@ -193,7 +209,7 @@ $('#team-list').addEventListener('click', async event => {
   if (qualificationButton) {
     const card = qualificationButton.closest('[data-team-card]'); const team = teams.find(item => item.id === card?.dataset.teamCard);
     const qualified = qualificationButton.dataset.teamQualification === 'true';
-    if (!team) return;
+    if (!team || !runtimeEventConfig().features.competition) return;
     if (!qualified && !window.confirm(`确认取消 ${team.code} 的参赛确认？`)) return;
     qualificationButton.disabled = true; message($('#team-message'), '正在保存…');
     try {
@@ -208,6 +224,8 @@ $('#team-list').addEventListener('click', async event => {
   const button = event.target.closest('[data-team-action]'); if (!button) return;
   const card = button.closest('[data-team-card]'); if (!card) return;
   const team = teams.find(item => item.id === card.dataset.teamCard); if (!team) return;
+  if (!runtimeEventConfig().features.teamGrouping) return;
+  const labels = runtimeEventConfig().labels;
   const selected = [...card.querySelectorAll('[data-team-member]:checked')].map(input => input.value);
   if (!selected.length) { message($('#team-message'), '请先勾选至少一名成员', true); return; }
   const action = button.dataset.teamAction;
@@ -216,13 +234,13 @@ $('#team-list').addEventListener('click', async event => {
     const targetId = card.querySelector('[data-team-target]').value;
     const target = teams.find(item => item.id === targetId);
     if (!target) { message($('#team-message'), '请选择目标队伍', true); return; }
-    confirmation = `确认将 ${selected.length} 名成员从 ${team.code} 移入 ${target.code}？\n目标队伍保留自己的 Team Code；如果原队伍被清空，其 Team Code 会释放回库存，成员改用目标队伍的资源。`;
+    confirmation = `确认将 ${selected.length} 名成员从 ${team.code} 移入 ${target.code}？\n目标队伍保留自己的 ${labels.teamCode}；如果原队伍被清空，其 ${labels.teamCode} 会释放回库存，成员改用目标队伍的资源。`;
     request = () => api(`/api/admin/teams/${encodeURIComponent(team.id)}/move`, { memberIds: selected, targetTeamId: target.id });
-    describe = result => [`已移入 ${target.code}。`, result.releasedCode ? `Team Code ${result.releasedCode} 已释放回库存。` : '', result.targetClaimedCode ? `目标队伍领取了 Team Code ${result.targetClaimedCode}。` : ''].filter(Boolean).join('');
+    describe = result => [`已移入 ${target.code}。`, result.releasedCode ? `${labels.teamCode} ${result.releasedCode} 已释放回库存。` : '', result.targetClaimedCode ? `目标队伍领取了 ${labels.teamCode} ${result.targetClaimedCode}。` : ''].filter(Boolean).join('');
   } else if (action === 'split') {
-    confirmation = `确认将 ${selected.length} 名成员从 ${team.code} 拆为新队伍？\n原队伍保留自己的 Team Code；新队伍会从库存自动领取一份资源（如有）。`;
+    confirmation = `确认将 ${selected.length} 名成员从 ${team.code} 拆为新队伍？\n原队伍保留自己的 ${labels.teamCode}；新队伍会从库存自动领取一份资源（如有）。`;
     request = () => api(`/api/admin/teams/${encodeURIComponent(team.id)}/split`, { memberIds: selected });
-    describe = result => `已创建新队伍 ${result.newTeam.code}。${result.claimedCode ? `领取了 Team Code ${result.claimedCode}。` : '库存暂无可领取的 Team Code。'}`;
+    describe = result => `已创建新队伍 ${result.newTeam.code}。${result.claimedCode ? `领取了 ${labels.teamCode} ${result.claimedCode}。` : `库存暂无可领取的 ${labels.teamCode}。`}`;
   } else if (action === 'dissolve') {
     confirmation = `确认将 ${team.code} 拆为单人队？\n保留 1 名成员与原队伍资源，其余成员各自新建单人队伍并尝试从库存领取资源。`;
     request = () => api(`/api/admin/teams/${encodeURIComponent(team.id)}/dissolve`, {});
@@ -241,11 +259,14 @@ $('#team-list').addEventListener('click', async event => {
   } finally { if (card.isConnected) controls.forEach(control => { control.disabled = false; }); }
 });
 $('#toggle-competition').addEventListener('click', () => {
+  const config = runtimeEventConfig(); if (!config.features.competition) return;
   const open = $('#competition-panel').hidden; $('#competition-panel').hidden = !open;
-  $('#toggle-competition').setAttribute('aria-expanded', String(open)); $('#toggle-competition').textContent = open ? '收起赛程' : '赛程与积分';
+  $('#toggle-competition').setAttribute('aria-expanded', String(open)); $('#toggle-competition').textContent = open ? `收起${config.labels.competition}` : config.labels.competition;
 });
 $('#competition-body').addEventListener('click', async event => {
   const button = event.target.closest('[data-competition-action]'); if (!button) return;
+  const config = runtimeEventConfig(); if (!config.features.competition) return;
+  const rules = config.competition;
   const action = button.dataset.competitionAction;
   let confirmation = '', request = null, done = '';
   if (action === 'freeze') {
@@ -255,7 +276,7 @@ $('#competition-body').addEventListener('click', async event => {
     confirmation = '确认解除参赛名单冻结？已确认参赛标记保留。';
     request = () => api('/api/admin/competition/unfreeze', {}); done = '已解除名单冻结。';
   } else if (action === 'generate') {
-    confirmation = '确认按已冻结名单生成小组赛？每组最多 4 队，前 2 名晋级淘汰赛。';
+    confirmation = `确认按已冻结名单生成小组赛？每组最多 ${rules.maxTeamsPerGroup} 队，每组前 ${rules.qualifiersPerGroup} 名晋级淘汰赛。`;
     request = () => api('/api/admin/competition/generate', {}); done = '小组赛赛程已生成。';
   } else if (action === 'advance-group') {
     confirmation = '确认当前轮全部赛果无误并进入下一轮？';
@@ -295,7 +316,7 @@ $('#competition-body').addEventListener('submit', async event => {
 });
 $('#toggle-import').addEventListener('click', () => {
   const open = $('#import-panel').hidden; $('#import-panel').hidden = !open;
-  $('#toggle-import').setAttribute('aria-expanded', String(open)); $('#toggle-import').textContent = open ? '收起导入' : '导入 Team Code';
+  $('#toggle-import').setAttribute('aria-expanded', String(open)); $('#toggle-import').textContent = open ? '收起导入' : copyText('importCodes');
 });
 $('#import-form').addEventListener('submit', async event => {
   event.preventDefault(); const file = $('#resource-file').files[0]; if (!file) return;
@@ -329,11 +350,11 @@ $('#settings-form').addEventListener('submit', async event => {
   try {
     await api('/api/admin/event', { workshops, gamePortalUrl: $('#portal-url').value, tutorialUrl: $('#tutorial-url').value });
     if (started !== epoch) return;
-    settingsDirty = false; editedSettings.clear(); message($('#settings-message'), '已保存，参与者按各自绑定的 Workshop 使用入口。'); await refresh();
+    settingsDirty = false; editedSettings.clear(); message($('#settings-message'), `已保存，参与者按各自绑定的 ${runtimeEventConfig().labels.workshop} 使用入口。`); await refresh();
   } catch (error) {
     if (started !== epoch) return;
     if (error.status === 401 || error.status === 403) showLogin('登录已过期，请重新进入后台');
-    else message($('#settings-message'), error.status ? error.message : '未能确认保存结果，请重试；重复保存不会改变已分配的 Team Code。', true);
+    else message($('#settings-message'), error.status ? error.message : `未能确认保存结果，请重试；重复保存不会改变已分配的 ${runtimeEventConfig().labels.teamCode}。`, true);
   } finally { fields.forEach(field => { field.disabled = false; }); }
 });
 $('#logout').addEventListener('click', async () => {
@@ -345,7 +366,7 @@ $('#logout').addEventListener('click', async () => {
 async function boot() {
   $('#boot-retry').hidden = true; message($('#boot-message'), '正在加载…');
   try {
-    await loadConfig(); let me;
+    await loadConfig(); applyFeatureVisibility(); let me;
     try { me = await api('/api/me'); } catch (error) { if (error.status !== 401) throw error; }
     message($('#boot-message'));
     if (me?.role === 'admin') { showWorkbench(); await refresh(); } else showLogin();

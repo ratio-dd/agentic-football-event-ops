@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { ConflictError, NotFoundError, ValidationError } from './errors.js';
 import { eventView, urlField } from './event.js';
+import { defaultEventConfig, getEventConfig } from '../config/event-config.js';
 
 export const RESOURCE_CSV_HEADER = ['workshop_url', 'team_code'];
 function rowError(line, message) { return new ValidationError(`第 ${line} 行：${message}。本次未导入任何资源。`); }
@@ -20,28 +21,28 @@ function parseLine(line, number) {
   if (quoted) throw rowError(number, '引号未闭合，每份资源请使用一行');
   cells.push(value.trim()); return cells;
 }
-export function parseResourceCsv(csv) {
+export function parseResourceCsv(csv, labels = defaultEventConfig().labels) {
   if (typeof csv !== 'string' || !csv.trim()) throw new ValidationError('请选择有内容的 CSV 文件');
   const lines = csv.replace(/^\uFEFF/, '').split(/\r?\n/).map((text, i) => ({ text, line: i + 1 })).filter(x => x.text.trim());
   const header = parseLine(lines[0].text, lines[0].line);
   if (header.length !== 2 || !RESOURCE_CSV_HEADER.every(name => header.includes(name))) throw rowError(lines[0].line, '表头应为 workshop_url,team_code，请下载新的两列模板');
   const records = lines.slice(1).map(({ text, line }) => {
     const cells = parseLine(text, line);
-    if (cells.length !== 2) throw rowError(line, '每行需要 Workshop URL 和 Team Code 两列，请使用 CSV 模板');
+    if (cells.length !== 2) throw rowError(line, `每行需要 ${labels.workshop} URL 和 ${labels.teamCode} 两列，请使用 CSV 模板`);
     const code = cells[header.indexOf('team_code')];
-    if (!code || code.length > 256 || /[\x00-\x1f\x7f]/.test(code)) throw rowError(line, 'Team Code 必须是 1 至 256 个字符的单行文本');
+    if (!code || code.length > 256 || /[\x00-\x1f\x7f]/.test(code)) throw rowError(line, `${labels.teamCode} 必须是 1 至 256 个字符的单行文本`);
     let workshopUrl;
-    try { workshopUrl = urlField(cells[header.indexOf('workshop_url')], 'Workshop URL'); }
+    try { workshopUrl = urlField(cells[header.indexOf('workshop_url')], `${labels.workshop} URL`); }
     catch (error) { throw rowError(line, error.message); }
     return { gamePortalCode: code, workshopUrl, line };
   });
-  if (!records.length) throw new ValidationError('CSV 至少需要一个 Team Code');
+  if (!records.length) throw new ValidationError(`CSV 至少需要一个 ${labels.teamCode}`);
   return records;
 }
-export function resourceView(row, event) {
+export function resourceView(row, event, labels = defaultEventConfig().labels) {
   if (!row) return null;
   const workshop = event.workshops.find(w => w.id === row.workshop_id);
-  if (!workshop) throw new NotFoundError('资源对应的 Workshop 入口不存在');
+  if (!workshop) throw new NotFoundError(`资源对应的 ${labels.workshop} 入口不存在`);
   return { id: row.id, gamePortalCode: row.game_portal_code, teamId: row.team_id, assignedAt: row.assigned_at,
     workshopId: workshop.id, workshopLabel: workshop.label, workshopUrl: workshop.workshopUrl, workshopCode: workshop.workshopCode, gamePortalUrl: event.gamePortalUrl };
 }
@@ -53,7 +54,8 @@ export function resourceInventory(db, eventId) {
   return { ...row, remaining: row.total - row.assigned };
 }
 export function importResourcesCsv(db, eventId, csv) {
-  const records = parseResourceCsv(csv);
+  const labels = getEventConfig(db, eventId).labels;
+  const records = parseResourceCsv(csv, labels);
   db.exec('BEGIN IMMEDIATE');
   try {
     eventView(db, eventId);
@@ -66,10 +68,10 @@ export function importResourcesCsv(db, eventId, csv) {
     const insert = db.prepare('INSERT INTO resources (id, event_id, game_portal_code, workshop_id, created_at) VALUES (?, ?, ?, ?, ?)');
     for (const record of records) {
       const previous = existing.get(eventId, record.gamePortalCode);
-      if (previous && previous.url !== record.workshopUrl) throw rowError(record.line, '该 Team Code 已绑定其他 Workshop 链接，请检查 CSV');
+      if (previous && previous.url !== record.workshopUrl) throw rowError(record.line, `该 ${labels.teamCode} 已绑定其他 ${labels.workshop} 链接，请检查 CSV`);
       if (previous) { result.skipped++; continue; }
       const matches = matchingWorkshops.all(eventId, record.workshopUrl);
-      if (matches.length > 1) throw rowError(record.line, '该 Workshop URL 对应多个入口，请先在活动配置中更正重复链接');
+      if (matches.length > 1) throw rowError(record.line, `该 ${labels.workshop} URL 对应多个入口，请先在活动配置中更正重复链接`);
       let workshopId = matches[0]?.id;
       if (!workshopId) {
         workshopId = spare.get(eventId)?.id;

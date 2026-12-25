@@ -12,5 +12,7 @@ test('V10 pages add team management, competition and a read-only public display'
   assert.equal(existsSync('src/routes/display.js'), true); assert.equal(existsSync('public/display.html'), true); assert.equal(existsSync('public/display.js'), true);
   assert.doesNotMatch(displayHtml, /staff|admin/i); assert.doesNotMatch(displayJs, /\/api\/admin|Staff|保存赛果|退出/);
   assert.match(displayJs, /\/api\/display/); assert.equal(existsSync('src/routes/display.js'), true);
-  const shared = readFileSync('public/shared.js', 'utf8'); assert.match(shared, /Event Code/); assert.match(shared, /Team Code/);
+  const shared = readFileSync('public/shared.js', 'utf8'); assert.match(shared, /labels\.workshop/); assert.match(shared, /labels\.teamCode/); assert.match(shared, /labels\.eventCode/);
+  const styles = readFileSync('public/styles.css', 'utf8'); assert.doesNotMatch(styles, /#0f3d2e|#0b4534|#08291f|#c6f36b/i);
+  assert.match(participant, /\{\{brand\.name\}\}/); assert.match(staff, /\{\{labels\.staffArea\}\}/); assert.match(displayHtml, /\{\{theme\.primary\}\}/);
 });

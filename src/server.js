@@ -14,6 +14,7 @@ import { authRoutes } from './routes/auth.js';
 import { adminRoutes } from './routes/admin.js';
 import { participantRoutes } from './routes/participant.js';
 import { displayRoutes } from './routes/display.js';
+import { getEventConfig, resolveCopy, themeCss } from './config/event-config.js';
 
 const publicDirectory = fileURLToPath(new URL('../public/', import.meta.url));
 const contentTypes = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.csv': 'text/csv; charset=utf-8' };
@@ -37,6 +38,18 @@ async function readJson(request) {
 function sendJson(response, status, data) {
   response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
   response.end(status === 204 ? '' : JSON.stringify(data));
+}
+const escapeHtml = value => String(value ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+function renderHtmlTemplate(content, config) {
+  const data = {
+    brand: config.brand, labels: config.labels, theme: config.theme, features: config.features, competition: config.competition,
+    copy: Object.fromEntries(Object.entries(config.copy).map(([key, value]) => [key, resolveCopy(value, config)])),
+  };
+  return content.replace(/\{\{\s*([\w.]+)\s*\}\}/g, (match, path) => {
+    let value = data;
+    for (const part of path.split('.')) value = value && typeof value === 'object' ? value[part] : undefined;
+    return value === undefined || value === null || typeof value === 'object' ? match : escapeHtml(value);
+  });
 }
 export function createApp({ db = openDatabase(), otp, emailEntry = false, basePath = '', sessions = createSessionStore({ secure: process.env.COOKIE_SECURE === 'true', path: basePath || '/' }), adminPassword = process.env.ADMIN_PASSWORD, eventId = DEFAULT_EVENT_ID, publicOrigin, requestGuard } = {}) {
   if (!otp && !emailEntry) throw new Error('必须显式配置参与者入口；本地测试演示请使用 npm run demo。');
@@ -66,6 +79,11 @@ export function createApp({ db = openDatabase(), otp, emailEntry = false, basePa
         else return sendJson(response, 404, { error: { code: 'NOT_FOUND', message: '页面或接口不存在' } });
       }
       requestGuard?.(request, pathname);
+      if (request.method === 'GET' && pathname === '/theme.css') {
+        const content = themeCss(getEventConfig(db, eventId));
+        response.writeHead(200, { 'Content-Type': 'text/css; charset=utf-8', 'Cache-Control': 'no-store' });
+        response.end(content); return;
+      }
       if (pathname.startsWith('/api/')) {
         const context = { db, eventId, otp, emailEntry, authMode, sessions, adminPassword, request, response, method: request.method, pathname, body: request.method === 'POST' ? await readJson(request) : {} };
         for (const route of [authRoutes, adminRoutes, participantRoutes, displayRoutes]) {
@@ -75,9 +93,11 @@ export function createApp({ db = openDatabase(), otp, emailEntry = false, basePa
       } else if (request.method === 'GET') {
         let filename = ({ '/': 'index.html', '/staff': 'admin.html', '/display': 'display.html' })[pathname] || pathname.slice(1);
         if (authMode === 'demo' && ['/demo/workshop', '/demo/player-portal', '/demo/tutorial'].includes(pathname)) filename = 'demo-destination.html';
+        const config = getEventConfig(db, eventId);
+        if (!config.features.display && filename === 'display.html') return sendJson(response, 404, { error: { code: 'NOT_FOUND', message: '公开大屏未启用' } });
         if (staticFiles.has(filename) || (authMode === 'demo' && filename === 'demo-destination.html')) {
           let content = await readFile(join(publicDirectory, filename));
-          if (filename.endsWith('.html')) content = Buffer.from(content.toString().replace('<head>', `<head><meta name="app-base-path" content="${basePath}">`).replace(/(href|src)="(\/[^"]*)"/g, (_, attribute, path) => `${attribute}="${basePath}${path}"`));
+          if (filename.endsWith('.html')) content = Buffer.from(renderHtmlTemplate(content.toString(), config).replace('<head>', `<head><meta name="app-base-path" content="${basePath}">`).replace(/(href|src)="(\/[^"]*)"/g, (_, attribute, path) => `${attribute}="${basePath}${path}"`));
           response.writeHead(200, { 'Content-Type': contentTypes[extname(filename)], 'Cache-Control': 'no-store' });
           response.end(content); return;
         }
