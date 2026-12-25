@@ -16,6 +16,7 @@ export const COPY_KEYS = [
   'displayChampion', 'displayThirdPlace', 'enterWorkshop', 'openPortal', 'viewTutorial',
   'workshopLinkLabel', 'workshopEntryLabel', 'workshopUrlLabel', 'portalUrlLabel', 'eventCodeOptionalLabel', 'tutorialUrlLabel',
   'displayGroupStandings', 'displayFinal', 'displayKnockout', 'displayGroupRoundTitle', 'displayStartingSoon',
+  'demoIntro', 'demoFlow', 'demoFooter',
 ];
 export const THEME_KEYS = [
   'primary', 'primaryStrong', 'primaryDeep', 'accent', 'accentSoft', 'onPrimary', 'onAccent',
@@ -97,6 +98,9 @@ export function defaultEventConfig(eventName = 'Agentic Football') {
       displayKnockout: '淘汰赛',
       displayGroupRoundTitle: '小组赛 · 第 {round} / {total} 轮',
       displayStartingSoon: '比赛即将开始',
+      demoIntro: '这里用于验证外链能在新标签页打开。当前页面不是真实外部平台，不会创建云资源或运行比赛。',
+      demoFlow: '先在 {workshop} 创建并部署 5 个 agents，再进入 {portal}，输入 {teamCode} 配置球队并跑一场人机对战。完成后请{staff}确认。',
+      demoFooter: '关闭此标签页即可回到你的资源页。正式活动时，工作人员导入真实入口，教程链接指向外部文档。',
     },
     theme: {
       primary: '#0f3d2e',
