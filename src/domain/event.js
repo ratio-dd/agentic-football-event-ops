@@ -1,5 +1,6 @@
 import { ConflictError, NotFoundError, ValidationError } from './errors.js';
 import { getEventConfig } from '../config/event-config.js';
+import { withTransaction } from '../db/transaction.js';
 
 export function eventView(db, eventId) {
   const config = getEventConfig(db, eventId);
@@ -30,8 +31,7 @@ export function updateEventResources(db, eventId, input) {
     if (typeof workshop.id !== 'string' || !workshop.id) throw new ValidationError(`${labels.workshop} 入口标识不正确，请重新加载页面`);
     return { id: workshop.id, workshopUrl, workshopCode: workshop.workshopCode.trim() };
   });
-  db.exec('BEGIN IMMEDIATE');
-  try {
+  return withTransaction(db, () => {
     const current = eventView(db, eventId), seen = new Set();
     const urls = new Set();
     for (const record of records) {
@@ -53,6 +53,6 @@ export function updateEventResources(db, eventId, input) {
       else insert.run(record.id, eventId, ++position, record.workshopUrl, record.workshopCode);
     }
     db.prepare('UPDATE events SET game_portal_url = ?, tutorial_url = ? WHERE id = ?').run(gamePortalUrl, tutorialUrl ?? current.tutorialUrl, eventId);
-    db.exec('COMMIT'); return eventView(db, eventId);
-  } catch (error) { db.exec('ROLLBACK'); throw error; }
+    return eventView(db, eventId);
+  });
 }

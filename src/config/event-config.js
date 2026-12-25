@@ -1,5 +1,6 @@
-import { ConflictError, NotFoundError, ValidationError } from '../domain/errors.js';
+import { ConflictError, DomainError, NotFoundError, ValidationError } from '../domain/errors.js';
 import { hasValidCompetitionPlan, validateCompetitionRules } from '../domain/competition-plan.js';
+import { withTransaction } from '../db/transaction.js';
 
 export const LABEL_KEYS = [
   'workshop', 'portal', 'teamCode', 'eventCode', 'tutorial', 'resource', 'team', 'staff',
@@ -217,13 +218,34 @@ export function validateEventConfig(input, base = defaultEventConfig()) {
   return config;
 }
 
+function reportCorruptConfig(eventId, reason) {
+  console.error('EVENT_CONFIG_CORRUPT', JSON.stringify({ eventId, reason }));
+  throw new DomainError('活动配置已损坏，请工作人员在后台重置或重新保存配置', 500, 'EVENT_CONFIG_CORRUPT');
+}
+
 export function getEventConfig(db, eventId) {
   const row = db.prepare('SELECT name, config_json AS configJson FROM events WHERE id = ?').get(eventId);
   if (!row) throw new NotFoundError('活动不存在');
   const base = defaultEventConfig(row.name || 'Agentic Football');
   let stored = {};
-  try { stored = row.configJson ? JSON.parse(row.configJson) : {}; } catch { stored = {}; }
-  return validateEventConfig(stored, base);
+  if (row.configJson) {
+    try {
+      stored = JSON.parse(row.configJson);
+      if (!isObject(stored)) throw new Error('config_json must be an object');
+    } catch (error) { reportCorruptConfig(eventId, error.message); }
+  }
+  try { return validateEventConfig(stored, base); }
+  catch (error) { reportCorruptConfig(eventId, error.message); }
+}
+
+export function resetEventConfig(db, eventId) {
+  const row = db.prepare('SELECT name FROM events WHERE id = ?').get(eventId);
+  if (!row) throw new NotFoundError('活动不存在');
+  const config = validateEventConfig({}, defaultEventConfig(row.name || 'Agentic Football'));
+  withTransaction(db, () => {
+    db.prepare('UPDATE events SET name = ?, config_json = ? WHERE id = ?').run(config.brand.name, JSON.stringify(config), eventId);
+  });
+  return config;
 }
 
 export function updateEventConfig(db, eventId, input) {
@@ -235,28 +257,10 @@ export function updateEventConfig(db, eventId, input) {
   if (!next.features.competition && (db.prepare('SELECT 1 FROM tournaments WHERE event_id = ?').get(eventId) || db.prepare('SELECT 1 FROM competitions WHERE event_id = ?').get(eventId))) {
     throw new ConflictError('已有赛程或冻结名单，不能关闭赛程与积分', 409);
   }
-  db.exec('BEGIN IMMEDIATE');
-  try {
+  return withTransaction(db, () => {
     db.prepare('UPDATE events SET name = ?, config_json = ? WHERE id = ?').run(next.brand.name, JSON.stringify(next), eventId);
-    db.exec('COMMIT');
     return next;
-  } catch (error) { db.exec('ROLLBACK'); throw error; }
-}
-
-export function resolveCopy(text, config) {
-  if (typeof text !== 'string') return '';
-  const tokens = {
-    workshop: config.labels.workshop,
-    portal: config.labels.portal,
-    teamCode: config.labels.teamCode,
-    eventCode: config.labels.eventCode,
-    tutorial: config.labels.tutorial,
-    resource: config.labels.resource,
-    team: config.labels.team,
-    staff: config.labels.staff,
-    brand: config.brand.name,
-  };
-  return text.replace(/\{(\w+)\}/g, (match, key) => tokens[key] ?? match);
+  });
 }
 
 export function themeCss(config) {

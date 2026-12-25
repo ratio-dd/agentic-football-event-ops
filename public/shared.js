@@ -1,17 +1,12 @@
+import { escapeHtml, resolveCopyText as resolveSharedCopy } from './copy-utils.js';
+export { escapeHtml };
 export const $ = selector => document.querySelector(selector);
-export const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 export const appPath = path => (document.querySelector('meta[name=app-base-path]')?.content || '') + path;
 let runtimeConfig = null;
 export function setRuntimeConfig(config) { runtimeConfig = config; }
 export function runtimeEventConfig() { return runtimeConfig; }
 export function resolveCopyText(text, config = runtimeConfig) {
-  if (typeof text !== 'string' || !config) return '';
-  const tokens = {
-    workshop: config.labels.workshop, portal: config.labels.portal, teamCode: config.labels.teamCode,
-    eventCode: config.labels.eventCode, tutorial: config.labels.tutorial, resource: config.labels.resource,
-    team: config.labels.team, staff: config.labels.staff, brand: config.brand.name,
-  };
-  return text.replace(/\{(\w+)\}/g, (match, key) => tokens[key] ?? match);
+  return resolveSharedCopy(text, config);
 }
 export function copyText(key, config = runtimeConfig) {
   return config ? resolveCopyText(config.copy[key] || '', config) : '';

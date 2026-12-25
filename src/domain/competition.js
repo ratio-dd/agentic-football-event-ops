@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { ConflictError, NotFoundError, ValidationError } from './errors.js';
+import { ConflictError, DomainError, NotFoundError, ValidationError } from './errors.js';
 import { getEventConfig } from '../config/event-config.js';
 import { competitionPlan } from './competition-plan.js';
+import { withTransaction } from '../db/transaction.js';
 
 function now() { return new Date().toISOString(); }
 function audit(db, eventId, action, detail, teamId = null) {
@@ -18,7 +19,15 @@ function tournamentRow(db, eventId) {
   const row = db.prepare('SELECT event_id AS eventId, status, group_count AS groupCount, qualifiers_per_group AS qualifiersPerGroup, current_group_round AS currentGroupRound, total_group_rounds AS totalGroupRounds, current_knockout_round AS currentKnockoutRound, total_knockout_rounds AS totalKnockoutRounds, rules_json AS rulesJson, created_at AS createdAt FROM tournaments WHERE event_id = ?').get(eventId);
   if (!row) return null;
   let rules = {};
-  try { rules = JSON.parse(row.rulesJson || '{}'); } catch { rules = {}; }
+  if (row.rulesJson && row.rulesJson !== '{}') {
+    try {
+      rules = JSON.parse(row.rulesJson);
+      if (!rules || typeof rules !== 'object' || Array.isArray(rules)) throw new Error('rules_json must be an object');
+    } catch (error) {
+      console.error('TOURNAMENT_RULES_CORRUPT', JSON.stringify({ eventId, reason: error.message }));
+      throw new DomainError('赛程规则快照已损坏，请作废赛程后重新生成', 500, 'TOURNAMENT_RULES_CORRUPT');
+    }
+  }
   const fallback = getEventConfig(db, eventId).competition;
   const { rulesJson: _rulesJson, ...rest } = row;
   return { ...rest, rules: { ...fallback, ...rules, points: { ...fallback.points, ...(rules.points || {}) } } };
@@ -98,14 +107,12 @@ export function setQualification(db, eventId, teamId, qualified) {
   if (tournamentRow(db, eventId)) throw new ConflictError('赛程已生成，请先作废赛程后再调整参赛确认', 409);
   if (db.prepare('SELECT 1 FROM competitions WHERE event_id = ?').get(eventId)) throw new ConflictError('参赛名单已冻结，请先解除冻结', 409);
   if (qualified && !db.prepare('SELECT 1 FROM resources WHERE event_id = ? AND team_id = ?').get(eventId, teamId)) throw new ConflictError('领取资源后才能确认参赛', 409);
-  db.exec('BEGIN IMMEDIATE');
-  try {
+  return withTransaction(db, () => {
     const stamp = qualified ? now() : null;
     db.prepare('UPDATE teams SET qualified_at = ? WHERE event_id = ? AND id = ?').run(stamp, eventId, teamId);
     audit(db, eventId, qualified ? 'team.qualification.confirmed' : 'team.qualification.revoked', `${team.code} ${qualified ? '确认参赛' : '取消参赛确认'}`, teamId);
-    db.exec('COMMIT');
     return { teamId, qualifiedAt: stamp };
-  } catch (error) { db.exec('ROLLBACK'); throw error; }
+  });
 }
 
 export function freezeRoster(db, eventId, input = {}) {
@@ -126,28 +133,24 @@ export function freezeRoster(db, eventId, input = {}) {
   }
   if (wanted.length < rules.minTeams || wanted.length > rules.maxTeams) throw new ValidationError(`参赛名单须为 ${rules.minTeams}–${rules.maxTeams} 支已确认参赛的队伍`);
   competitionPlan(rules, wanted.length);
-  db.exec('BEGIN IMMEDIATE');
-  try {
+  return withTransaction(db, () => {
     const stamp = now();
     db.prepare('INSERT INTO competitions (event_id, frozen_at) VALUES (?, ?)').run(eventId, stamp);
     const insert = db.prepare('INSERT INTO competition_teams (event_id, team_id, position) VALUES (?, ?, ?)');
     wanted.forEach((team, index) => insert.run(eventId, team.id, index + 1));
     audit(db, eventId, 'competition.roster.frozen', `冻结 ${wanted.length} 支队伍：${wanted.map(team => team.code).join('、')}`);
-    db.exec('COMMIT');
     return { frozenAt: stamp, frozenTeamIds: wanted.map(team => team.id) };
-  } catch (error) { db.exec('ROLLBACK'); throw error; }
+  });
 }
 
 export function unfreezeRoster(db, eventId) {
   if (tournamentRow(db, eventId)) throw new ConflictError('赛程已生成，不能解除冻结；请先作废赛程', 409);
   if (!db.prepare('SELECT 1 FROM competitions WHERE event_id = ?').get(eventId)) throw new ConflictError('参赛名单尚未冻结', 409);
-  db.exec('BEGIN IMMEDIATE');
-  try {
+  withTransaction(db, () => {
     db.prepare('DELETE FROM competition_teams WHERE event_id = ?').run(eventId);
     db.prepare('DELETE FROM competitions WHERE event_id = ?').run(eventId);
     audit(db, eventId, 'competition.roster.unfrozen', '解除参赛名单冻结');
-    db.exec('COMMIT');
-  } catch (error) { db.exec('ROLLBACK'); throw error; }
+  });
 }
 
 function groupFixtures(db, eventId, groups, createdAt) {
@@ -185,8 +188,7 @@ export function generateGroups(db, eventId) {
   const groupCount = plan.groupCount;
   const groups = Array.from({ length: groupCount }, (_, index) => ({ id: groupLabel(index), position: index + 1, teamIds: [] }));
   frozen.forEach((team, index) => groups[index % groupCount].teamIds.push(team.id));
-  db.exec('BEGIN IMMEDIATE');
-  try {
+  return withTransaction(db, () => {
     const createdAt = now();
     db.prepare(`INSERT INTO tournaments (event_id, status, group_count, qualifiers_per_group, current_group_round, total_group_rounds, rules_json, created_at)
       VALUES (?, 'group', ?, ?, 1, 1, ?, ?)`).run(eventId, groupCount, rules.qualifiersPerGroup, JSON.stringify(rules), createdAt);
@@ -199,9 +201,8 @@ export function generateGroups(db, eventId) {
     const totalRounds = groupFixtures(db, eventId, groups, createdAt);
     db.prepare('UPDATE tournaments SET total_group_rounds = ? WHERE event_id = ?').run(totalRounds, eventId);
     audit(db, eventId, 'tournament.generated', `${frozen.length} 支队伍分为 ${groupCount} 组，共 ${totalRounds} 轮小组赛`);
-    db.exec('COMMIT');
     return publicTournament(db, eventId);
-  } catch (error) { db.exec('ROLLBACK'); throw error; }
+  });
 }
 
 function scoreValue(value) {
@@ -225,17 +226,15 @@ export function recordResult(db, eventId, matchId, input = {}) {
     if (scoreA === scoreB) throw new ConflictError('淘汰赛必须分出胜负', 409);
   }
   const winnerId = scoreA > scoreB ? match.team_a_id : scoreB > scoreA ? match.team_b_id : null;
-  db.exec('BEGIN IMMEDIATE');
-  try {
+  return withTransaction(db, () => {
     if (match.winner_id && match.winner_id !== winnerId && match.stage === 'knockout') {
       throw new ConflictError('本轮已有后续对阵引用原胜者，请整轮核对后再修改', 409);
     }
     db.prepare('UPDATE matches SET score_a = ?, score_b = ?, status = \'completed\', winner_id = ? WHERE id = ?').run(scoreA, scoreB, winnerId, matchId);
     const codes = teamCodeMap(db, eventId);
     audit(db, eventId, 'match.result.recorded', `${match.stage === 'group' ? match.group_id + ' 组' : '淘汰赛'} ${codes.get(match.team_a_id)?.code} ${scoreA}:${scoreB} ${codes.get(match.team_b_id)?.code}`);
-    db.exec('COMMIT');
     return { matchId, status: 'completed' };
-  } catch (error) { db.exec('ROLLBACK'); throw error; }
+  });
 }
 
 export function advanceGroupRound(db, eventId) {
@@ -244,13 +243,11 @@ export function advanceGroupRound(db, eventId) {
   const matches = matchRows(db, eventId).filter(match => match.stage === 'group' && match.round === tournament.currentGroupRound);
   if (!matches.length || matches.some(match => match.status !== 'completed')) throw new ConflictError(`第 ${tournament.currentGroupRound} 轮仍有未完成比赛，不能进入下一轮`, 409);
   if (tournament.currentGroupRound >= tournament.totalGroupRounds) throw new ConflictError('小组赛全部完成，请生成淘汰赛', 409);
-  db.exec('BEGIN IMMEDIATE');
-  try {
+  return withTransaction(db, () => {
     db.prepare('UPDATE tournaments SET current_group_round = current_group_round + 1 WHERE event_id = ?').run(eventId);
     audit(db, eventId, 'tournament.group.round.advanced', `小组赛第 ${tournament.currentGroupRound} 轮完成，进入第 ${tournament.currentGroupRound + 1} 轮`);
-    db.exec('COMMIT');
     return publicTournament(db, eventId);
-  } catch (error) { db.exec('ROLLBACK'); throw error; }
+  });
 }
 
 export function generateKnockout(db, eventId) {
@@ -275,8 +272,7 @@ export function generateKnockout(db, eventId) {
   if (bracketSize !== qualifiers.length) throw new ConflictError('晋级队伍数量不足以生成完整淘汰赛', 409);
   const seeds = [...qualifiers];
   const totalRounds = Math.max(1, Math.log2(bracketSize));
-  db.exec('BEGIN IMMEDIATE');
-  try {
+  return withTransaction(db, () => {
     const createdAt = now();
     const insert = db.prepare(`INSERT INTO matches (id, event_id, stage, round, placement, team_a_id, team_b_id, status, created_at)
       VALUES (?, ?, 'knockout', 1, ?, ?, ?, 'ready', ?)`);
@@ -285,9 +281,8 @@ export function generateKnockout(db, eventId) {
     }
     db.prepare('UPDATE tournaments SET status = \'knockout\', current_knockout_round = 1, total_knockout_rounds = ? WHERE event_id = ?').run(totalRounds, eventId);
     audit(db, eventId, 'tournament.knockout.generated', `生成 ${qualifiers.length} 支队伍的淘汰赛首轮`);
-    db.exec('COMMIT');
     return publicTournament(db, eventId);
-  } catch (error) { db.exec('ROLLBACK'); throw error; }
+  });
 }
 
 export function advanceKnockoutRound(db, eventId) {
@@ -299,8 +294,7 @@ export function advanceKnockoutRound(db, eventId) {
   if (current >= total) throw new ConflictError('淘汰赛已全部完成', 409);
   const nextRound = current + 1;
   const createdAt = now();
-  db.exec('BEGIN IMMEDIATE');
-  try {
+  return withTransaction(db, () => {
     const insert = db.prepare(`INSERT INTO matches (id, event_id, stage, round, placement, team_a_id, team_b_id, source_a_id, source_b_id, source_a_outcome, source_b_outcome, status, created_at)
       VALUES (?, ?, 'knockout', ?, ?, ?, ?, ?, ?, ?, ?, 'ready', ?)`);
     if (nextRound === total && matches.length === 2) {
@@ -317,16 +311,14 @@ export function advanceKnockoutRound(db, eventId) {
     }
     db.prepare('UPDATE tournaments SET current_knockout_round = ? WHERE event_id = ?').run(nextRound, eventId);
     audit(db, eventId, 'tournament.knockout.round.advanced', `淘汰赛第 ${current} 轮完成，进入第 ${nextRound} 轮`);
-    db.exec('COMMIT');
     return publicTournament(db, eventId);
-  } catch (error) { db.exec('ROLLBACK'); throw error; }
+  });
 }
 
 export function voidTournament(db, eventId, reason = '') {
   const tournament = tournamentRow(db, eventId);
   if (!tournament) throw new ConflictError('当前没有赛程', 409);
-  db.exec('BEGIN IMMEDIATE');
-  try {
+  withTransaction(db, () => {
     db.prepare('DELETE FROM matches WHERE event_id = ?').run(eventId);
     db.prepare('DELETE FROM tournament_group_teams WHERE event_id = ?').run(eventId);
     db.prepare('DELETE FROM tournament_groups WHERE event_id = ?').run(eventId);
@@ -334,6 +326,5 @@ export function voidTournament(db, eventId, reason = '') {
     db.prepare('DELETE FROM competition_teams WHERE event_id = ?').run(eventId);
     db.prepare('DELETE FROM competitions WHERE event_id = ?').run(eventId);
     audit(db, eventId, 'tournament.voided', `作废赛程并解除名单冻结${reason ? `：${String(reason).slice(0, 120)}` : ''}`);
-    db.exec('COMMIT');
-  } catch (error) { db.exec('ROLLBACK'); throw error; }
+  });
 }

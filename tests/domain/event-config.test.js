@@ -8,7 +8,7 @@ import { eventView } from '../../src/domain/event.js';
 import { ensureParticipant } from '../../src/domain/participant.js';
 import { claimResource } from '../../src/domain/resource.js';
 import { advanceGroupRound, competitionView, freezeRoster, generateGroups, generateKnockout, recordResult, setQualification } from '../../src/domain/competition.js';
-import { getEventConfig, themeCss, updateEventConfig } from '../../src/config/event-config.js';
+import { getEventConfig, resetEventConfig, themeCss, updateEventConfig } from '../../src/config/event-config.js';
 import { eventId, seedResources } from '../helpers.js';
 
 function fixture(t) { const db = openDatabase(':memory:'); t.after(() => db.close()); return db; }
@@ -66,6 +66,28 @@ test('staff event name and config survive a restart even when EVENT_NAME is set'
   assert.equal(eventView(db, eventId).name, 'Community Lab');
   assert.equal(getEventConfig(db, eventId).brand.name, 'Community Lab');
   assert.equal(db.prepare('SELECT name FROM events WHERE id = ?').get(eventId).name, 'Community Lab');
+});
+
+test('corrupt stored config fails explicitly and reset restores a valid config', t => {
+  const db = fixture(t);
+  updateEventConfig(db, eventId, { brand: { name: 'Broken Lab' } });
+  db.prepare('UPDATE events SET config_json = ? WHERE id = ?').run('{bad json', eventId);
+  assert.throws(() => getEventConfig(db, eventId), error => error.code === 'EVENT_CONFIG_CORRUPT');
+  assert.throws(() => eventView(db, eventId), error => error.code === 'EVENT_CONFIG_CORRUPT');
+  const reset = resetEventConfig(db, eventId);
+  assert.equal(reset.brand.name, 'Broken Lab');
+  assert.equal(reset.labels.workshop, 'Workshop');
+  assert.equal(getEventConfig(db, eventId).brand.name, 'Broken Lab');
+  assert.equal(eventView(db, eventId).name, 'Broken Lab');
+});
+
+test('corrupt tournament rules snapshot fails explicitly instead of using current config', t => {
+  const db = fixture(t); seedResources(db, 4);
+  const teams = Array.from({ length: 4 }, (_, index) => join(db, `snapshot${index}@example.test`));
+  teams.forEach(team => setQualification(db, eventId, team.teamId, true));
+  freezeRoster(db, eventId); generateGroups(db, eventId);
+  db.prepare('UPDATE tournaments SET rules_json = ? WHERE event_id = ?').run('{bad json', eventId);
+  assert.throws(() => competitionView(db, eventId), error => error.code === 'TOURNAMENT_RULES_CORRUPT');
 });
 
 test('competition rules are read from config and snapshotted into the generated tournament', t => {

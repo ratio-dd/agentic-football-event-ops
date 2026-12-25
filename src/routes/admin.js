@@ -3,7 +3,7 @@ import { importResourcesCsv, resourceView, resourceInventory } from '../domain/r
 import { eventView, updateEventResources } from '../domain/event.js';
 import { listTeams, recentTeamAudit, moveTeamMembers, splitTeamMembers, dissolveTeam } from '../domain/team.js';
 import { advanceGroupRound, advanceKnockoutRound, competitionView, freezeRoster, generateGroups, generateKnockout, recordResult, setQualification, unfreezeRoster, voidTournament } from '../domain/competition.js';
-import { getEventConfig, publicConfig, updateEventConfig } from '../config/event-config.js';
+import { getEventConfig, publicConfig, resetEventConfig, updateEventConfig } from '../config/event-config.js';
 import { ConflictError } from '../domain/errors.js';
 function requireFeature(db, eventId, feature, message) {
   if (!getEventConfig(db, eventId).features[feature]) throw new ConflictError(message, 409);
@@ -20,6 +20,7 @@ export function adminRoutes({ db, eventId, sessions, request, method, pathname, 
   sessions.require(request, 'admin');
   if (method === 'POST' && pathname === '/api/admin/event') return { status: 200, data: { event: updateEventResources(db, eventId, body) } };
   if (method === 'POST' && pathname === '/api/admin/event/config') return { status: 200, data: { config: updateEventConfig(db, eventId, body.config && typeof body.config === 'object' ? body.config : body) } };
+  if (method === 'POST' && pathname === '/api/admin/event/config/reset') return { status: 200, data: { config: resetEventConfig(db, eventId) } };
   if (method === 'GET' && pathname === '/api/admin/state') return { status: 200, data: adminState(db, eventId) };
   if (method === 'POST' && pathname === '/api/admin/resources/import') return { status: 200, data: importResourcesCsv(db, eventId, body.csv) };
   const completion = pathname.match(/^\/api\/admin\/participants\/([^/]+)\/completion$/);
