@@ -263,6 +263,9 @@ export function resetEventConfig(db, eventId) {
 }
 
 export function updateEventConfig(db, eventId, input) {
+  return withTransaction(db, () => updateEventConfigWithinTransaction(db, eventId, input));
+}
+export function updateEventConfigWithinTransaction(db, eventId, input) {
   const current = getEventConfig(db, eventId);
   const next = validateEventConfig(input, current);
   if (JSON.stringify(next.competition) !== JSON.stringify(current.competition) && db.prepare('SELECT 1 FROM tournaments WHERE event_id = ?').get(eventId)) {
@@ -271,10 +274,8 @@ export function updateEventConfig(db, eventId, input) {
   if (!next.features.competition && (db.prepare('SELECT 1 FROM tournaments WHERE event_id = ?').get(eventId) || db.prepare('SELECT 1 FROM competitions WHERE event_id = ?').get(eventId))) {
     throw new ConflictError('已有赛程或冻结名单，不能关闭赛程与积分', 409);
   }
-  return withTransaction(db, () => {
-    db.prepare('UPDATE events SET name = ?, config_json = ? WHERE id = ?').run(next.brand.name, JSON.stringify(next), eventId);
-    return next;
-  });
+  db.prepare('UPDATE events SET name = ?, config_json = ? WHERE id = ?').run(next.brand.name, JSON.stringify(next), eventId);
+  return next;
 }
 
 export function themeCss(config) {

@@ -20,6 +20,9 @@ export function urlField(value, label) {
   } catch { throw new ValidationError(`${label} 必须是完整的 HTTP 或 HTTPS 地址`); }
 }
 export function updateEventResources(db, eventId, input) {
+  return withTransaction(db, () => updateEventResourcesWithinTransaction(db, eventId, input));
+}
+export function updateEventResourcesWithinTransaction(db, eventId, input) {
   const labels = getEventConfig(db, eventId).labels;
   const tutorialUrl = input.tutorialUrl === undefined ? undefined : typeof input.tutorialUrl === 'string' && !input.tutorialUrl.trim() ? '' : urlField(input.tutorialUrl, `${labels.tutorial} URL`);
   const gamePortalUrl = urlField(input.gamePortalUrl, `${labels.portal} URL`);
@@ -31,8 +34,7 @@ export function updateEventResources(db, eventId, input) {
     if (typeof workshop.id !== 'string' || !workshop.id) throw new ValidationError(`${labels.workshop} 入口标识不正确，请重新加载页面`);
     return { id: workshop.id, workshopUrl, workshopCode: workshop.workshopCode.trim() };
   });
-  return withTransaction(db, () => {
-    const current = eventView(db, eventId), seen = new Set();
+  const current = eventView(db, eventId), seen = new Set();
     const urls = new Set();
     for (const record of records) {
       if (seen.has(record.id)) throw new ValidationError(`${labels.workshop} 入口重复`);
@@ -52,7 +54,6 @@ export function updateEventResources(db, eventId, input) {
       if (current.workshops.some(w => w.id === record.id)) update.run(record.workshopUrl, record.workshopCode, record.id, eventId);
       else insert.run(record.id, eventId, ++position, record.workshopUrl, record.workshopCode);
     }
-    db.prepare('UPDATE events SET game_portal_url = ?, tutorial_url = ? WHERE id = ?').run(gamePortalUrl, tutorialUrl ?? current.tutorialUrl, eventId);
-    return eventView(db, eventId);
-  });
+  db.prepare('UPDATE events SET game_portal_url = ?, tutorial_url = ? WHERE id = ?').run(gamePortalUrl, tutorialUrl ?? current.tutorialUrl, eventId);
+  return eventView(db, eventId);
 }

@@ -13,6 +13,51 @@ function renderWorkshopSettings(workshops) {
     return `<fieldset class="workshop-setting" data-workshop="${esc(w.id)}" data-position="${w.position}" ><legend>${esc(copyText('workshopEntryLabel'))}</legend><div class="settings-fields"><div><label for="${esc(urlId)}">${esc(copyText('workshopUrlLabel'))}</label><input id="${esc(urlId)}" data-workshop-url type="url" ${w.workshopUrl ? 'required' : ''} maxlength="2048" autocomplete="off" value="${esc(w.workshopUrl)}"></div><div><label for="${esc(codeId)}">${esc(copyText('eventCodeOptionalLabel'))}</label><input id="${esc(codeId)}" data-workshop-code type="text" maxlength="256" autocomplete="off" value="${esc(w.workshopCode)}"><p class="hint">URL 已带 Code 时留空，参与者页面就不显示复制。</p></div></div></fieldset>`;
   }).join('');
 }
+const THEME_FIELDS = {
+  primary: '主色', primaryStrong: '主色强调', primaryDeep: '主色深色', accent: '强调色', accentSoft: '强调色浅色',
+  onPrimary: '主色上文字', onAccent: '强调色上文字', surface: '页面背景', surfaceAlt: '次背景', card: '卡片背景',
+  text: '正文文字', muted: '次要文字', border: '边框', danger: '危险操作',
+};
+function renderConfigSettings(config) {
+  $('#brand-name').value = config.brand.name;
+  $('#brand-label').value = config.brand.label;
+  document.querySelectorAll('[data-feature]').forEach(input => { input.checked = Boolean(config.features[input.dataset.feature]); });
+  const rules = config.competition;
+  $('#rule-min-teams').value = rules.minTeams;
+  $('#rule-max-teams').value = rules.maxTeams;
+  $('#rule-max-teams-per-group').value = rules.maxTeamsPerGroup;
+  $('#rule-qualifiers-per-group').value = rules.qualifiersPerGroup;
+  $('#rule-win').value = rules.points.win;
+  $('#rule-draw').value = rules.points.draw;
+  $('#rule-loss').value = rules.points.loss;
+  $('#rule-allow-group-draw').checked = rules.allowGroupDraw;
+  $('#rule-third-place').checked = rules.thirdPlace;
+  $('#theme-settings').innerHTML = Object.entries(THEME_FIELDS)
+    .map(([key, label]) => `<label class="theme-field"><span>${esc(label)}</span><input type="color" data-theme="${key}" value="${esc(config.theme[key])}" aria-label="${esc(label)}"></label>`).join('');
+  $('#labels-json').value = JSON.stringify(config.labels, null, 2);
+  $('#copy-json').value = JSON.stringify(config.copy, null, 2);
+}
+function readJsonObject(selector, label) {
+  let value;
+  try { value = JSON.parse($(selector).value); } catch { throw new Error(`${label} 不是有效的 JSON`); }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(`${label} 必须是 JSON 对象`);
+  return value;
+}
+function readConfigSettings() {
+  return {
+    brand: { name: $('#brand-name').value, label: $('#brand-label').value },
+    labels: readJsonObject('#labels-json', '术语 labels'),
+    copy: readJsonObject('#copy-json', '文案 copy'),
+    features: Object.fromEntries([...document.querySelectorAll('[data-feature]')].map(input => [input.dataset.feature, input.checked])),
+    theme: Object.fromEntries([...document.querySelectorAll('[data-theme]')].map(input => [input.dataset.theme, input.value])),
+    competition: {
+      minTeams: Number($('#rule-min-teams').value), maxTeams: Number($('#rule-max-teams').value),
+      maxTeamsPerGroup: Number($('#rule-max-teams-per-group').value), qualifiersPerGroup: Number($('#rule-qualifiers-per-group').value),
+      points: { win: Number($('#rule-win').value), draw: Number($('#rule-draw').value), loss: Number($('#rule-loss').value) },
+      allowGroupDraw: $('#rule-allow-group-draw').checked, thirdPlace: $('#rule-third-place').checked,
+    },
+  };
+}
 function showLogin(text = '') {
   epoch++;
   $('#admin-auth').hidden = false; $('#admin-workbench').hidden = true;
@@ -134,18 +179,21 @@ async function refresh() {
   try {
     const state = await api('/api/admin/state');
     if (started !== epoch || run !== refreshRun || settingsVersion !== settingsRevision) return;
-    if (state.config) setRuntimeConfig(state.config);
+    const settings = state.settings;
+    if (settings?.config) setRuntimeConfig(settings.config);
     const labels = runtimeEventConfig().labels;
+    const resources = settings.resources;
     const { total, assigned, remaining } = state.inventory;
     $('#inventory').textContent = `资源共 ${total} 份 · 已领取 ${assigned} 份 · 剩余 ${remaining} 份`;
-    $('#settings-summary').textContent = state.event.resourcesReady ? '' : !state.event.gamePortalUrl ? `请在活动配置中填写 ${labels.portal} URL，配置完成前不会发放资源。` : `请导入包含 ${labels.workshop} URL 和 ${labels.teamCode} 的 CSV。`;
+    $('#settings-summary').textContent = resources.resourcesReady ? '' : !resources.gamePortalUrl ? `请在活动配置中填写 ${labels.portal} URL，配置完成前不会发放资源。` : `请导入包含 ${labels.workshop} URL 和 ${labels.teamCode} 的 CSV。`;
     applyFeatureVisibility();
     if (!settingsDirty) {
-      renderWorkshopSettings(state.event.workshops); $('#portal-url').value = state.event.gamePortalUrl; $('#tutorial-url').value = state.event.tutorialUrl;
+      renderWorkshopSettings(resources.workshops); $('#portal-url').value = resources.gamePortalUrl; $('#tutorial-url').value = resources.tutorialUrl;
+      renderConfigSettings(settings.config);
     }
     else {
       const edits = new Map(readWorkshopSettings().map(w => [w.id, w]));
-      renderWorkshopSettings(state.event.workshops.map(w => ({ ...w,
+      renderWorkshopSettings(resources.workshops.map(w => ({ ...w,
         workshopUrl: editedSettings.has(w.id + ':url') ? edits.get(w.id).workshopUrl : w.workshopUrl,
         workshopCode: editedSettings.has(w.id + ':code') ? edits.get(w.id).workshopCode : w.workshopCode })));
     }
@@ -345,10 +393,14 @@ $('#settings-form').addEventListener('input', event => {
 $('#settings-form').addEventListener('submit', async event => {
   event.preventDefault(); const started = epoch; settingsRevision++;
   const workshops = readWorkshopSettings().map(({ id, workshopUrl, workshopCode }) => ({ id, workshopUrl, workshopCode }));
-  const fields = [...$('#settings-form').querySelectorAll('input,button')];
+  const fields = [...$('#settings-form').querySelectorAll('input,button,textarea')];
   fields.forEach(field => { field.disabled = true; }); message($('#settings-message'), '正在保存…');
   try {
-    await api('/api/admin/event', { workshops, gamePortalUrl: $('#portal-url').value, tutorialUrl: $('#tutorial-url').value });
+    const config = readConfigSettings();
+    await api('/api/admin/event/settings', {
+      config,
+      resources: { workshops, gamePortalUrl: $('#portal-url').value, tutorialUrl: $('#tutorial-url').value },
+    });
     if (started !== epoch) return;
     settingsDirty = false; editedSettings.clear(); message($('#settings-message'), `已保存，参与者按各自绑定的 ${runtimeEventConfig().labels.workshop} 使用入口。`); await refresh();
   } catch (error) {
