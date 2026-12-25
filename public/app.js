@@ -9,7 +9,7 @@ function setBusy(value) {
 function tick() {
   const seconds = Math.max(0, Math.ceil((resendAt - Date.now()) / 1000));
   $('#resend-otp').disabled = busy || seconds > 0;
-  $('#resend-otp').textContent = seconds ? `${seconds} 秒后可重新发送` : '重新发送';
+  $('#resend-otp').textContent = seconds ? copyText('uiResendCountdown', { seconds }) : copyText('uiResendOtp');
 }
 function login(text = '') {
   epoch++;
@@ -22,25 +22,25 @@ function login(text = '') {
 function showTeam(team) {
   const members = team?.members || [];
   $('#team-panel').hidden = !members.length;
-  $('#team-summary').textContent = members.length ? `队伍 ${team.code} · ${members.length} 人` : '';
+  $('#team-summary').textContent = members.length ? copyText('uiTeamSummary', { code: team.code, count: members.length }) : '';
   $('#team-members').innerHTML = members.map(member => `<li>${esc(member.email)}</li>`).join('');
 }
 function matchLabel(match) {
-  if (match.stage === 'group') return `${match.groupId} 组 · 第 ${match.round} 轮`;
+  if (match.stage === 'group') return copyText('uiGroupRoundMatch', { group: match.groupId, round: match.round });
   if (match.placement === 'final') return copyText('displayFinal');
   if (match.placement === 'third_place') return copyText('displayThirdPlace');
-  return `淘汰赛第 ${match.round} 轮`;
+  return copyText('uiKnockoutRound', { round: match.round });
 }
 function showCompetition(competition) {
   const panel = $('#schedule-panel');
   panel.hidden = !competition?.qualified;
   if (!competition?.qualified) return;
   const tournament = competition.tournament;
-  if (!tournament) { $('#schedule-summary').textContent = `已确认参赛，等待${runtimeEventConfig().labels.staff}生成赛程。`; $('#schedule-body').innerHTML = ''; return; }
-  $('#schedule-summary').textContent = tournament.status === 'knockout' ? '小组赛已完成，进入淘汰赛。' : `小组赛进行中${tournament.currentGroupRound ? ` · 当前第 ${tournament.currentGroupRound} 轮` : ''}`;
-  const standings = tournament.group?.standings?.length ? `<h3>${esc(tournament.group.id)} 组积分</h3><table class="standings"><thead><tr><th>队伍</th><th>赛</th><th>胜</th><th>平</th><th>负</th><th>净胜</th><th>分</th></tr></thead><tbody>${tournament.group.standings.map(row => `<tr><td>${esc(row.label)}</td><td>${row.played}</td><td>${row.won}</td><td>${row.drawn}</td><td>${row.lost}</td><td>${row.goalDifference > 0 ? '+' : ''}${row.goalDifference}</td><td>${row.points}</td></tr>`).join('')}</tbody></table>` : '';
-  const matches = tournament.matches.length ? `<h3>对阵</h3><ul class="match-list">${tournament.matches.map(match => `<li><span>${esc(matchLabel(match))}</span><strong>${esc(match.teamALabel)} vs ${esc(match.teamBLabel)}</strong><em>${match.status === 'completed' ? `${match.scoreA} : ${match.scoreB}` : '待进行'}</em></li>`).join('')}</ul>` : '';
-  $('#schedule-body').innerHTML = standings + matches || '<p class="hint">淘汰赛对阵尚未生成。</p>';
+  if (!tournament) { $('#schedule-summary').textContent = copyText('uiScheduleWaiting'); $('#schedule-body').innerHTML = ''; return; }
+  $('#schedule-summary').textContent = tournament.status === 'knockout' ? copyText('uiScheduleGroupDone') : `${copyText('uiScheduleGroupInProgress')}${tournament.currentGroupRound ? copyText('uiScheduleGroupRound', { round: tournament.currentGroupRound }) : ''}`;
+  const standings = tournament.group?.standings?.length ? `<h3>${esc(copyText('uiGroupStandingsTitle', { group: tournament.group.id }))}</h3><table class="standings"><thead><tr><th>${esc(copyText('uiColTeam'))}</th><th>${esc(copyText('uiColPlayed'))}</th><th>${esc(copyText('uiColWon'))}</th><th>${esc(copyText('uiColDrawn'))}</th><th>${esc(copyText('uiColLost'))}</th><th>${esc(copyText('uiColDiff'))}</th><th>${esc(copyText('uiColPoints'))}</th></tr></thead><tbody>${tournament.group.standings.map(row => `<tr><td>${esc(row.label)}</td><td>${row.played}</td><td>${row.won}</td><td>${row.drawn}</td><td>${row.lost}</td><td>${row.goalDifference > 0 ? '+' : ''}${row.goalDifference}</td><td>${row.points}</td></tr>`).join('')}</tbody></table>` : '';
+  const matches = tournament.matches.length ? `<h3>${esc(copyText('uiMatchesHeading'))}</h3><ul class="match-list">${tournament.matches.map(match => `<li><span>${esc(matchLabel(match))}</span><strong>${esc(match.teamALabel)} vs ${esc(match.teamBLabel)}</strong><em>${match.status === 'completed' ? `${match.scoreA} : ${match.scoreB}` : esc(copyText('uiPending'))}</em></li>`).join('')}</ul>` : '';
+  $('#schedule-body').innerHTML = standings + matches || `<p class="hint">${esc(copyText('uiKnockoutPending'))}</p>`;
 }
 function showIdentity(view) {
   $('#auth-panel').hidden = true; $('#participant-panel').hidden = false;
@@ -58,17 +58,17 @@ function resourceState(text, label) {
 }
 async function acquire() {
   const started = epoch;
-  resourceState('正在准备你的资源…');
+  resourceState(copyText('uiResourcePreparing'));
   try {
     const view = await api('/api/me/resource', {});
     if (started !== epoch) return;
     showIdentity(view);
     if (view.resource) $('#resources').innerHTML = resourceCards(view.resource, view.event.tutorialUrl);
-    else resourceState(view.event.resourcesReady ? `资源暂时已领完，请联系${runtimeEventConfig().labels.staff}` : `活动入口尚未配置，请联系${runtimeEventConfig().labels.staff}`, '刷新资源');
+    else resourceState(view.event.resourcesReady ? copyText('uiResourcesDepleted') : copyText('uiEventNotConfigured'), copyText('uiRefreshResources'));
   } catch (error) {
     if (started !== epoch) return;
-    if (error.status === 401) login(authMode === 'email' ? '会话已过期，请重新填写原邮箱。原资源会保留。' : '登录已过期，请重新验证邮箱。原资源会保留。');
-    else resourceState('暂时无法获取资源，请重试', '重试');
+    if (error.status === 401) login(authMode === 'email' ? copyText('uiSessionExpiredEmail') : copyText('uiSessionExpiredOtp'));
+    else resourceState(copyText('uiAcquireFailed'), copyText('uiRetry'));
   }
 }
 async function requestOtp() {
@@ -96,10 +96,10 @@ async function finishLogin(path, data) {
     const view = await api(path, data);
     showIdentity(view);
     if (view.resource) $('#resources').innerHTML = resourceCards(view.resource, view.event.tutorialUrl);
-    else resourceState(view.event.resourcesReady ? `资源暂时已领完，请联系${runtimeEventConfig().labels.staff}` : `活动入口尚未配置，请联系${runtimeEventConfig().labels.staff}`, '刷新资源');
+    else resourceState(view.event.resourcesReady ? copyText('uiResourcesDepleted') : copyText('uiEventNotConfigured'), copyText('uiRefreshResources'));
   } catch (error) {
     if (error.code === 'ALLOCATION_RETRY' || !error.status) {
-      try { const view = await api('/api/me'); if (view.role === 'participant') { showIdentity(view); resourceState('暂时无法获取资源，请重试', '重试'); return; } } catch { /* Keep the login form when the session cannot be recovered. */ }
+      try { const view = await api('/api/me'); if (view.role === 'participant') { showIdentity(view); resourceState(copyText('uiAcquireFailed'), copyText('uiRetry')); return; } } catch { /* Keep the login form when the session cannot be recovered. */ }
     }
     message($('#auth-message'), error.message, true);
   } finally { setBusy(false); }
@@ -111,14 +111,14 @@ $('#otp-form').addEventListener('submit', event => {
 $('#logout').addEventListener('click', async () => {
   $('#logout').disabled = true;
   try { await api('/api/auth/logout', {}); login(); }
-  catch (error) { resourceState(error.message, '重试'); }
+  catch (error) { resourceState(error.message, copyText('uiRetry')); }
   finally { $('#logout').disabled = false; }
 });
 async function boot() {
-  $('#boot-retry').hidden = true; message($('#boot-message'), '正在加载…');
+  $('#boot-retry').hidden = true; message($('#boot-message'), copyText('uiLoading'));
   try {
     const config = await loadConfig(); authMode = config.authMode;
-    $('#send-otp').textContent = authMode === 'email' ? '领取资源' : '发送验证码';
+    $('#send-otp').textContent = authMode === 'email' ? copyText('uiReceiveResources') : copyText('uiSendOtp');
     $('#auth-intro').textContent = authMode === 'email' ? copyText('emailLoginIntro') : copyText('loginIntro');
     let view;
     try { view = await api('/api/me'); } catch (error) { if (error.status !== 401) throw error; }

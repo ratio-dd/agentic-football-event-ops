@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, existsSync, readdirSync } from 'node:fs';
 import { defaultEventConfig } from '../src/config/event-config.js';
 
 test('all HTML template placeholders resolve with the default config', () => {
@@ -38,4 +38,16 @@ test('V10 pages add team management, competition and a read-only public display'
   assert.match(participant, /\{\{brand\.name\}\}/); assert.match(staff, /\{\{labels\.staffArea\}\}/); assert.match(displayHtml, /\{\{theme\.primary\}\}/);
   for (const id of ['brand-name', 'brand-label', 'theme-settings', 'labels-json', 'copy-json', 'rule-min-teams', 'rule-max-teams', 'rule-win']) assert.match(staff, new RegExp(`id="${id}"`));
   assert.match(staff, /data-feature="teamGrouping"/); assert.match(staff, /data-feature="competition"/); assert.match(staff, /data-feature="display"/); assert.match(staff, /data-feature="tutorial"/);
+});
+
+test('public templates, scripts and styles contain no hardcoded Chinese copy or hex colors', () => {
+  const files = readdirSync('public').filter(file => /\.(?:html|js|css)$/.test(file));
+  const config = defaultEventConfig();
+  for (const file of files) {
+    const text = readFileSync(`public/${file}`, 'utf8');
+    assert.doesNotMatch(text, /[\u4e00-\u9fff]/, `${file} has hardcoded Chinese copy`);
+    for (const match of text.matchAll(/copyText\(['"]([A-Za-z0-9_]+)['"]/g)) assert.ok(Object.hasOwn(config.copy, match[1]), `${file} references missing copy key ${match[1]}`);
+    for (const match of text.matchAll(/\{\{copy\.([A-Za-z0-9_]+)\}\}/g)) assert.ok(Object.hasOwn(config.copy, match[1]), `${file} references missing copy key ${match[1]}`);
+  }
+  assert.doesNotMatch(readFileSync('public/styles.css', 'utf8'), /#[0-9a-f]{3,8}\b/i);
 });
