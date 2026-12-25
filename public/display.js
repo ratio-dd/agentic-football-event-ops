@@ -9,29 +9,29 @@ let selectedView = null;
 function roundLabel(round, totalRounds) {
   const entrants = 2 ** Math.max(1, totalRounds - round + 1);
   if (entrants === 2) return copyText('displayFinal');
-  if (entrants === 4) return '半决赛';
-  if (entrants === 8) return '1/4 决赛';
-  if (entrants === 16) return '1/8 决赛';
-  return `1/${entrants / 2} 决赛`;
+  if (entrants === 4) return copyText('uiHalfFinal');
+  if (entrants === 8) return copyText('uiQuarterFinal');
+  if (entrants === 16) return copyText('uiRoundOf16');
+  return copyText('uiRoundOfN', { count: entrants / 2 });
 }
 function matchLabel(match) {
-  if (match.stage === 'group') return `${match.groupId} 组 · 第 ${match.round} 轮`;
+  if (match.stage === 'group') return copyText('uiGroupRoundMatch', { group: match.groupId, round: match.round });
   if (match.placement === 'final') return copyText('displayFinal');
   if (match.placement === 'third_place') return copyText('displayThirdPlace');
   return roundLabel(match.round, latestData?.tournament?.totalKnockoutRounds || match.round);
 }
 function standingsTable(group) {
-  const title = copyText('displayGroupStandings').replace('{group}', group.id);
+  const title = copyText('displayGroupStandings', { group: group.id });
   const teamLabel = runtimeEventConfig().labels.team;
-  return `<section class="display-group"><h2>${esc(title)}</h2><table><thead><tr><th>${esc(teamLabel)}</th><th>赛</th><th>胜</th><th>平</th><th>负</th><th>净胜</th><th>分</th></tr></thead><tbody>${group.standings.map(row => `<tr><td>${esc(row.label)}</td><td>${row.played}</td><td>${row.won}</td><td>${row.drawn}</td><td>${row.lost}</td><td>${row.goalDifference > 0 ? '+' : ''}${row.goalDifference}</td><td><strong>${row.points}</strong></td></tr>`).join('')}</tbody></table></section>`;
+  return `<section class="display-group"><h2>${esc(title)}</h2><table><thead><tr><th>${esc(teamLabel)}</th><th>${esc(copyText('uiColPlayed'))}</th><th>${esc(copyText('uiColWon'))}</th><th>${esc(copyText('uiColDrawn'))}</th><th>${esc(copyText('uiColLost'))}</th><th>${esc(copyText('uiColDiff'))}</th><th>${esc(copyText('uiColPoints'))}</th></tr></thead><tbody>${group.standings.map(row => `<tr><td>${esc(row.label)}</td><td>${row.played}</td><td>${row.won}</td><td>${row.drawn}</td><td>${row.lost}</td><td>${row.goalDifference > 0 ? '+' : ''}${row.goalDifference}</td><td><strong>${row.points}</strong></td></tr>`).join('')}</tbody></table></section>`;
 }
 function matchLine(match) {
   const score = match.status === 'completed' ? `${match.scoreA} : ${match.scoreB}` : 'vs';
-  return `<li><span>${esc(match.teamALabel)} <strong>${score}</strong> ${esc(match.teamBLabel)}</span><small>${esc(matchLabel(match))} · ${match.status === 'completed' ? '已结束' : '待进行'}</small></li>`;
+  return `<li><span>${esc(match.teamALabel)} <strong>${score}</strong> ${esc(match.teamBLabel)}</span><small>${esc(matchLabel(match))} · ${esc(match.status === 'completed' ? copyText('uiFinished') : copyText('uiPending'))}</small></li>`;
 }
 function viewSwitch(available, activeView) {
   const labels = runtimeEventConfig().labels;
-  return `<nav class="display-view-switch" aria-label="现场大屏视图"><button type="button" data-display-view="overview" aria-pressed="${activeView === 'overview'}">${esc(labels.displayOverview)}</button><button type="button" data-display-view="bracket" aria-pressed="${activeView === 'bracket'}" ${available ? '' : 'disabled'}>${esc(labels.displayBracket)}</button></nav>`;
+  return `<nav class="display-view-switch" aria-label="${esc(copyText('uiDisplayViewLabel'))}"><button type="button" data-display-view="overview" aria-pressed="${activeView === 'overview'}">${esc(labels.displayOverview)}</button><button type="button" data-display-view="bracket" aria-pressed="${activeView === 'bracket'}" ${available ? '' : 'disabled'}>${esc(labels.displayBracket)}</button></nav>`;
 }
 function header(data, tournament, activeView, bracketAvailable) {
   const config = runtimeEventConfig();
@@ -63,7 +63,7 @@ function bracketTeamRow(match, side) {
 }
 function bracketCard(match) {
   if (!match) return `<article class="bracket-card is-placeholder"><div class="bracket-team"><span>${esc(copyText('displayTbd'))}</span><strong>–</strong></div><div class="bracket-team"><span>${esc(copyText('displayTbd'))}</span><strong>–</strong></div></article>`;
-  return `<article class="bracket-card ${match.status === 'completed' ? 'is-completed' : ''}"><div class="bracket-card-meta"><span>${esc(matchLabel(match))}</span>${match.scoreA !== null && match.scoreB !== null ? `<em>${match.scoreA} : ${match.scoreB}</em>` : `<em>${match.status === 'completed' ? '已结束' : '待进行'}</em>`}</div>${bracketTeamRow(match, 'a')}${bracketTeamRow(match, 'b')}</article>`;
+  return `<article class="bracket-card ${match.status === 'completed' ? 'is-completed' : ''}"><div class="bracket-card-meta"><span>${esc(matchLabel(match))}</span>${match.scoreA !== null && match.scoreB !== null ? `<em>${match.scoreA} : ${match.scoreB}</em>` : `<em>${esc(match.status === 'completed' ? copyText('uiFinished') : copyText('uiPending'))}</em>`}</div>${bracketTeamRow(match, 'a')}${bracketTeamRow(match, 'b')}</article>`;
 }
 function knockoutBracket(tournament) {
   const matches = tournament.knockoutMatches || [];
