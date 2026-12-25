@@ -223,9 +223,19 @@ function reportCorruptConfig(eventId, reason) {
   throw new DomainError('活动配置已损坏，请工作人员在后台重置或重新保存配置', 500, 'EVENT_CONFIG_CORRUPT');
 }
 
+const configCache = new WeakMap();
+function freezeConfig(value) {
+  if (!value || typeof value !== 'object' || Object.isFrozen(value)) return value;
+  for (const child of Object.values(value)) freezeConfig(child);
+  return Object.freeze(value);
+}
 export function getEventConfig(db, eventId) {
   const row = db.prepare('SELECT name, config_json AS configJson FROM events WHERE id = ?').get(eventId);
   if (!row) throw new NotFoundError('活动不存在');
+  const fingerprint = `${row.name || ''}\u0000${row.configJson || ''}`;
+  const byEvent = configCache.get(db);
+  const cached = byEvent?.get(eventId);
+  if (cached?.fingerprint === fingerprint) return cached.config;
   const base = defaultEventConfig(row.name || 'Agentic Football');
   let stored = {};
   if (row.configJson) {
@@ -234,8 +244,12 @@ export function getEventConfig(db, eventId) {
       if (!isObject(stored)) throw new Error('config_json must be an object');
     } catch (error) { reportCorruptConfig(eventId, error.message); }
   }
-  try { return validateEventConfig(stored, base); }
+  let config;
+  try { config = freezeConfig(validateEventConfig(stored, base)); }
   catch (error) { reportCorruptConfig(eventId, error.message); }
+  if (!byEvent) configCache.set(db, new Map([[eventId, { fingerprint, config }]]));
+  else byEvent.set(eventId, { fingerprint, config });
+  return config;
 }
 
 export function resetEventConfig(db, eventId) {
