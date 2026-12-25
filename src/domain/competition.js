@@ -1,10 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { ConflictError, NotFoundError, ValidationError } from './errors.js';
-
-export const MIN_COMPETITION_TEAMS = 4;
-export const MAX_COMPETITION_TEAMS = 32;
-export const MAX_TEAMS_PER_GROUP = 4;
-export const QUALIFIERS_PER_GROUP = 2;
+import { getEventConfig } from '../config/event-config.js';
 
 function now() { return new Date().toISOString(); }
 function audit(db, eventId, action, detail, teamId = null) {
@@ -19,7 +15,13 @@ function nextPowerOfTwo(value) { let result = 1; while (result < value) result *
 function groupLabel(index) { let value = index + 1, label = ''; while (value > 0) { value -= 1; label = String.fromCharCode(65 + (value % 26)) + label; value = Math.floor(value / 26); } return label; }
 
 function tournamentRow(db, eventId) {
-  return db.prepare('SELECT event_id AS eventId, status, group_count AS groupCount, qualifiers_per_group AS qualifiersPerGroup, current_group_round AS currentGroupRound, total_group_rounds AS totalGroupRounds, current_knockout_round AS currentKnockoutRound, total_knockout_rounds AS totalKnockoutRounds, created_at AS createdAt FROM tournaments WHERE event_id = ?').get(eventId) || null;
+  const row = db.prepare('SELECT event_id AS eventId, status, group_count AS groupCount, qualifiers_per_group AS qualifiersPerGroup, current_group_round AS currentGroupRound, total_group_rounds AS totalGroupRounds, current_knockout_round AS currentKnockoutRound, total_knockout_rounds AS totalKnockoutRounds, rules_json AS rulesJson, created_at AS createdAt FROM tournaments WHERE event_id = ?').get(eventId);
+  if (!row) return null;
+  let rules = {};
+  try { rules = JSON.parse(row.rulesJson || '{}'); } catch { rules = {}; }
+  const fallback = getEventConfig(db, eventId).competition;
+  const { rulesJson: _rulesJson, ...rest } = row;
+  return { ...rest, rules: { ...fallback, ...rules, points: { ...fallback.points, ...(rules.points || {}) } } };
 }
 function groupRows(db, eventId) {
   return db.prepare('SELECT g.group_id AS id, g.position, t.team_id AS teamId, t.slot FROM tournament_groups g LEFT JOIN tournament_group_teams t ON t.event_id = g.event_id AND t.group_id = g.group_id WHERE g.event_id = ? ORDER BY g.position, t.slot').all(eventId);
@@ -30,6 +32,7 @@ function matchRows(db, eventId) {
 
 function standingsFor(db, eventId, tournament, groupId, codes) {
   const teams = groupRows(db, eventId).filter(row => row.id === groupId);
+  const points = tournament.rules?.points || getEventConfig(db, eventId).competition.points;
   const rows = new Map(teams.map(row => [row.teamId, { teamId: row.teamId, label: codes.get(row.teamId)?.code || '待定', played: 0, won: 0, drawn: 0, lost: 0, goalsFor: 0, goalsAgainst: 0, goalDifference: 0, points: 0 }]));
   matchRows(db, eventId).filter(match => match.stage === 'group' && match.groupId === groupId && match.status === 'completed').forEach(match => {
     const a = rows.get(match.teamAId), b = rows.get(match.teamBId);
@@ -37,9 +40,9 @@ function standingsFor(db, eventId, tournament, groupId, codes) {
     a.played += 1; b.played += 1;
     a.goalsFor += match.scoreA; a.goalsAgainst += match.scoreB;
     b.goalsFor += match.scoreB; b.goalsAgainst += match.scoreA;
-    if (match.scoreA > match.scoreB) { a.won += 1; a.points += 3; b.lost += 1; }
-    else if (match.scoreA < match.scoreB) { b.won += 1; b.points += 3; a.lost += 1; }
-    else { a.drawn += 1; b.drawn += 1; a.points += 1; b.points += 1; }
+    if (match.scoreA > match.scoreB) { a.won += 1; a.points += points.win; b.lost += 1; b.points += points.loss; }
+    else if (match.scoreA < match.scoreB) { b.won += 1; b.points += points.win; a.lost += 1; a.points += points.loss; }
+    else { a.drawn += 1; b.drawn += 1; a.points += points.draw; b.points += points.draw; }
   });
   const list = [...rows.values()];
   list.forEach(row => { row.goalDifference = row.goalsFor - row.goalsAgainst; });
@@ -77,6 +80,7 @@ export function competitionView(db, eventId) {
 }
 
 export function participantCompetitionView(db, eventId, teamId) {
+  if (!getEventConfig(db, eventId).features.competition) return { qualified: false, tournament: null };
   const team = db.prepare('SELECT id, code, qualified_at AS qualifiedAt FROM teams WHERE event_id = ? AND id = ?').get(eventId, teamId);
   if (!team?.qualifiedAt) return { qualified: false, tournament: null };
   const tournament = publicTournament(db, eventId);
@@ -87,6 +91,7 @@ export function participantCompetitionView(db, eventId, teamId) {
 }
 
 export function setQualification(db, eventId, teamId, qualified) {
+  if (!getEventConfig(db, eventId).features.competition) throw new ConflictError('赛程与积分未启用', 409);
   if (typeof qualified !== 'boolean') throw new ValidationError('请明确设置参赛确认或取消');
   const team = db.prepare('SELECT id, code FROM teams WHERE event_id = ? AND id = ?').get(eventId, teamId);
   if (!team) throw new NotFoundError('未找到队伍');
@@ -104,6 +109,9 @@ export function setQualification(db, eventId, teamId, qualified) {
 }
 
 export function freezeRoster(db, eventId, input = {}) {
+  const config = getEventConfig(db, eventId);
+  if (!config.features.competition) throw new ConflictError('赛程与积分未启用', 409);
+  const rules = config.competition;
   if (tournamentRow(db, eventId)) throw new ConflictError('赛程已生成，不能重新冻结名单', 409);
   if (db.prepare('SELECT 1 FROM competitions WHERE event_id = ?').get(eventId)) throw new ConflictError('参赛名单已冻结，请先解除冻结', 409);
   const qualified = db.prepare('SELECT id, code FROM teams WHERE event_id = ? AND qualified_at IS NOT NULL ORDER BY code').all(eventId);
@@ -116,7 +124,7 @@ export function freezeRoster(db, eventId, input = {}) {
     if (unique.some(id => !byId.has(id))) throw new ConflictError('只能冻结已确认参赛且当前存在的队伍', 409);
     wanted = qualified.filter(team => unique.includes(team.id));
   }
-  if (wanted.length < MIN_COMPETITION_TEAMS || wanted.length > MAX_COMPETITION_TEAMS) throw new ValidationError(`参赛名单须为 ${MIN_COMPETITION_TEAMS}–${MAX_COMPETITION_TEAMS} 支已确认参赛的队伍`);
+  if (wanted.length < rules.minTeams || wanted.length > rules.maxTeams) throw new ValidationError(`参赛名单须为 ${rules.minTeams}–${rules.maxTeams} 支已确认参赛的队伍`);
   db.exec('BEGIN IMMEDIATE');
   try {
     const stamp = now();
@@ -163,20 +171,23 @@ function groupFixtures(db, eventId, groups, createdAt) {
 }
 
 export function generateGroups(db, eventId) {
+  const config = getEventConfig(db, eventId);
+  if (!config.features.competition) throw new ConflictError('赛程与积分未启用', 409);
+  const rules = config.competition;
   if (tournamentRow(db, eventId)) throw new ConflictError('已有赛程，请先作废后重建', 409);
   const frozen = db.prepare(`SELECT t.id, t.code FROM competition_teams c JOIN teams t ON t.id = c.team_id AND t.event_id = c.event_id
     WHERE c.event_id = ? ORDER BY c.position`).all(eventId);
-  if (frozen.length < MIN_COMPETITION_TEAMS || frozen.length > MAX_COMPETITION_TEAMS) throw new ConflictError(`请先冻结 ${MIN_COMPETITION_TEAMS}–${MAX_COMPETITION_TEAMS} 支参赛队伍`, 409);
+  if (frozen.length < rules.minTeams || frozen.length > rules.maxTeams) throw new ConflictError(`请先冻结 ${rules.minTeams}–${rules.maxTeams} 支参赛队伍`, 409);
   const stale = frozen.find(team => !db.prepare('SELECT 1 FROM teams WHERE event_id = ? AND id = ? AND qualified_at IS NOT NULL').get(eventId, team.id));
   if (stale) throw new ConflictError('冻结名单中的队伍已不在参赛确认状态，请解除冻结后重新确认', 409);
-  const groupCount = nextPowerOfTwo(Math.ceil(frozen.length / MAX_TEAMS_PER_GROUP));
+  const groupCount = nextPowerOfTwo(Math.ceil(frozen.length / rules.maxTeamsPerGroup));
   const groups = Array.from({ length: groupCount }, (_, index) => ({ id: groupLabel(index), position: index + 1, teamIds: [] }));
   frozen.forEach((team, index) => groups[index % groupCount].teamIds.push(team.id));
   db.exec('BEGIN IMMEDIATE');
   try {
     const createdAt = now();
-    db.prepare(`INSERT INTO tournaments (event_id, status, group_count, qualifiers_per_group, current_group_round, total_group_rounds, created_at)
-      VALUES (?, 'group', ?, ?, 1, 1, ?)`).run(eventId, groupCount, QUALIFIERS_PER_GROUP, createdAt);
+    db.prepare(`INSERT INTO tournaments (event_id, status, group_count, qualifiers_per_group, current_group_round, total_group_rounds, rules_json, created_at)
+      VALUES (?, 'group', ?, ?, 1, 1, ?, ?)`).run(eventId, groupCount, rules.qualifiersPerGroup, JSON.stringify(rules), createdAt);
     const insertGroup = db.prepare('INSERT INTO tournament_groups (event_id, group_id, position) VALUES (?, ?, ?)');
     const insertTeam = db.prepare('INSERT INTO tournament_group_teams (event_id, group_id, team_id, slot) VALUES (?, ?, ?, ?)');
     for (const group of groups) {
@@ -205,6 +216,7 @@ export function recordResult(db, eventId, matchId, input = {}) {
   if (match.stage === 'group') {
     if (tournament.status !== 'group' || db.prepare("SELECT 1 FROM matches WHERE event_id = ? AND stage = 'knockout' LIMIT 1").get(eventId)) throw new ConflictError('淘汰赛已生成，小组赛赛果已锁定', 409);
     if (match.round > tournament.currentGroupRound) throw new ConflictError('该轮比赛尚未开放，请先推进到下一轮', 409);
+    if (!tournament.rules.allowGroupDraw && scoreA === scoreB) throw new ConflictError('当前规则不允许小组赛平局', 409);
   } else {
     if (tournament.status !== 'knockout') throw new ConflictError('淘汰赛尚未生成', 409);
     if (match.round !== tournament.currentKnockoutRound) throw new ConflictError(match.round < tournament.currentKnockoutRound ? '该轮淘汰赛已锁定' : '该轮淘汰赛尚未开放', 409);
@@ -286,7 +298,7 @@ export function advanceKnockoutRound(db, eventId) {
       VALUES (?, ?, 'knockout', ?, ?, ?, ?, ?, ?, ?, ?, 'ready', ?)`);
     if (nextRound === total && matches.length === 2) {
       insert.run(randomUUID(), eventId, nextRound, 'final', matches[0].winnerId, matches[1].winnerId, matches[0].id, matches[1].id, 'winner', 'winner', createdAt);
-      if (matches[0].teamAId && matches[0].teamBId && matches[1].teamAId && matches[1].teamBId) {
+      if (tournament.rules.thirdPlace && matches[0].teamAId && matches[0].teamBId && matches[1].teamAId && matches[1].teamBId) {
         const loser = match => match.winnerId === match.teamAId ? match.teamBId : match.teamAId;
         insert.run(randomUUID(), eventId, nextRound, 'third_place', loser(matches[0]), loser(matches[1]), matches[0].id, matches[1].id, 'loser', 'loser', createdAt);
       }

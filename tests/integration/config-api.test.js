@@ -1,0 +1,43 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { harness, seedResources } from '../helpers.js';
+
+test('config API updates public templates, theme CSS, public config and feature gates', async t => {
+  const h = await harness(t); seedResources(h.db, 2);
+  const staff = h.client(), user = h.client(), anonymous = h.client(); await staff.staff();
+  const logged = await user.login('config@example.test');
+  assert.equal((await anonymous.call('/api/admin/event/config', { brand: { name: 'Nope' } })).status, 401);
+  assert.equal((await user.call('/api/admin/event/config', { brand: { name: 'Nope' } })).status, 403);
+  const updated = await staff.call('/api/admin/event/config', {
+    brand: { name: 'Community Lab' }, labels: { workshop: 'Lab' }, copy: { participantIntro: '欢迎来到 {workshop}。' },
+    theme: { primary: '#224466' }, features: { display: false },
+  });
+  assert.equal(updated.status, 200);
+  assert.equal(updated.data.config.brand.name, 'Community Lab');
+  assert.equal(updated.data.config.labels.workshop, 'Lab');
+  assert.equal(updated.data.config.theme.primary, '#224466');
+  const publicConfig = await fetch(h.base + '/api/config');
+  assert.equal(publicConfig.status, 200);
+  const configData = await publicConfig.json();
+  assert.equal(configData.event.name, 'Community Lab');
+  assert.equal(configData.config.brand.name, 'Community Lab');
+  assert.equal(configData.config.labels.workshop, 'Lab');
+  assert.equal(configData.config.features.display, false);
+  const css = await (await fetch(h.base + '/theme.css')).text();
+  assert.match(css, /--event-primary:#224466/);
+  const html = await (await fetch(h.base + '/')).text();
+  assert.match(html, /Community Lab/);
+  assert.match(html, /欢迎来到 Lab/);
+  assert.match(html, /<title>我的活动资源 · Community Lab<\/title>/);
+  assert.equal(html.includes('{{'), false);
+  assert.equal((await fetch(h.base + '/display')).status, 404);
+  assert.equal((await fetch(h.base + '/api/display')).status, 404);
+
+  await staff.call('/api/admin/event/config', { features: { display: true, competition: false } });
+  assert.equal((await fetch(h.base + '/display')).status, 200);
+  assert.equal((await staff.call(`/api/admin/teams/${logged.data.team.id}/qualification`, { qualified: true })).status, 409);
+  assert.equal((await user.call('/api/me')).data.competition.qualified, false);
+  await staff.call('/api/admin/event/config', { features: { competition: true, teamGrouping: false } });
+  assert.equal((await staff.call(`/api/admin/teams/${logged.data.team.id}/move`, { memberIds: [logged.data.participant.id], targetTeamId: 'other' })).status, 409);
+  assert.equal((await staff.call('/api/admin/event/config', { theme: { primary: 'not-a-color' } })).status, 400);
+});

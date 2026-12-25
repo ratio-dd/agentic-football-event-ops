@@ -117,3 +117,13 @@ export function migrateV4(db) {
     db.exec('PRAGMA user_version = 5; COMMIT');
   } catch (error) { db.exec('ROLLBACK'); throw error; }
 }
+
+export function migrateV5(db) {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    db.exec(`ALTER TABLE events ADD COLUMN config_json TEXT NOT NULL DEFAULT '{}';
+      ALTER TABLE tournaments ADD COLUMN rules_json TEXT NOT NULL DEFAULT '{}';`);
+    if (db.prepare('PRAGMA foreign_key_check').all().length) throw new Error('配置字段升级校验失败，原数据已保留');
+    db.exec('PRAGMA user_version = 6; COMMIT');
+  } catch (error) { db.exec('ROLLBACK'); throw error; }
+}

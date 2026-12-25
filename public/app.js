@@ -1,4 +1,4 @@
-import { $, api, message, escapeHtml as esc, resourceCards, installCopy, loadConfig } from './shared.js';
+import { $, api, message, escapeHtml as esc, resourceCards, installCopy, loadConfig, runtimeEventConfig, copyText } from './shared.js';
 installCopy();
 let challenge = null, resendAt = 0, timer = null, busy = false, epoch = 0, authMode = null;
 function setBusy(value) {
@@ -27,8 +27,8 @@ function showTeam(team) {
 }
 function matchLabel(match) {
   if (match.stage === 'group') return `${match.groupId} 组 · 第 ${match.round} 轮`;
-  if (match.placement === 'final') return '冠亚军决赛';
-  if (match.placement === 'third_place') return '三四名决赛';
+  if (match.placement === 'final') return copyText('displayFinal');
+  if (match.placement === 'third_place') return copyText('displayThirdPlace');
   return `淘汰赛第 ${match.round} 轮`;
 }
 function showCompetition(competition) {
@@ -36,7 +36,7 @@ function showCompetition(competition) {
   panel.hidden = !competition?.qualified;
   if (!competition?.qualified) return;
   const tournament = competition.tournament;
-  if (!tournament) { $('#schedule-summary').textContent = '已确认参赛，等待工作人员生成赛程。'; $('#schedule-body').innerHTML = ''; return; }
+  if (!tournament) { $('#schedule-summary').textContent = `已确认参赛，等待${runtimeEventConfig().labels.staff}生成赛程。`; $('#schedule-body').innerHTML = ''; return; }
   $('#schedule-summary').textContent = tournament.status === 'knockout' ? '小组赛已完成，进入淘汰赛。' : `小组赛进行中${tournament.currentGroupRound ? ` · 当前第 ${tournament.currentGroupRound} 轮` : ''}`;
   const standings = tournament.group?.standings?.length ? `<h3>${esc(tournament.group.id)} 组积分</h3><table class="standings"><thead><tr><th>队伍</th><th>赛</th><th>胜</th><th>平</th><th>负</th><th>净胜</th><th>分</th></tr></thead><tbody>${tournament.group.standings.map(row => `<tr><td>${esc(row.label)}</td><td>${row.played}</td><td>${row.won}</td><td>${row.drawn}</td><td>${row.lost}</td><td>${row.goalDifference > 0 ? '+' : ''}${row.goalDifference}</td><td>${row.points}</td></tr>`).join('')}</tbody></table>` : '';
   const matches = tournament.matches.length ? `<h3>对阵</h3><ul class="match-list">${tournament.matches.map(match => `<li><span>${esc(matchLabel(match))}</span><strong>${esc(match.teamALabel)} vs ${esc(match.teamBLabel)}</strong><em>${match.status === 'completed' ? `${match.scoreA} : ${match.scoreB}` : '待进行'}</em></li>`).join('')}</ul>` : '';
@@ -64,7 +64,7 @@ async function acquire() {
     if (started !== epoch) return;
     showIdentity(view);
     if (view.resource) $('#resources').innerHTML = resourceCards(view.resource, view.event.tutorialUrl);
-    else resourceState(view.event.resourcesReady ? '资源暂时已领完，请联系工作人员' : '活动入口尚未配置，请联系工作人员', '刷新资源');
+    else resourceState(view.event.resourcesReady ? `资源暂时已领完，请联系${runtimeEventConfig().labels.staff}` : `活动入口尚未配置，请联系${runtimeEventConfig().labels.staff}`, '刷新资源');
   } catch (error) {
     if (started !== epoch) return;
     if (error.status === 401) login(authMode === 'email' ? '会话已过期，请重新填写原邮箱。原资源会保留。' : '登录已过期，请重新验证邮箱。原资源会保留。');
@@ -96,7 +96,7 @@ async function finishLogin(path, data) {
     const view = await api(path, data);
     showIdentity(view);
     if (view.resource) $('#resources').innerHTML = resourceCards(view.resource, view.event.tutorialUrl);
-    else resourceState(view.event.resourcesReady ? '资源暂时已领完，请联系工作人员' : '活动入口尚未配置，请联系工作人员', '刷新资源');
+    else resourceState(view.event.resourcesReady ? `资源暂时已领完，请联系${runtimeEventConfig().labels.staff}` : `活动入口尚未配置，请联系${runtimeEventConfig().labels.staff}`, '刷新资源');
   } catch (error) {
     if (error.code === 'ALLOCATION_RETRY' || !error.status) {
       try { const view = await api('/api/me'); if (view.role === 'participant') { showIdentity(view); resourceState('暂时无法获取资源，请重试', '重试'); return; } } catch { /* Keep the login form when the session cannot be recovered. */ }
@@ -119,7 +119,7 @@ async function boot() {
   try {
     const config = await loadConfig(); authMode = config.authMode;
     $('#send-otp').textContent = authMode === 'email' ? '领取资源' : '发送验证码';
-    $('#auth-intro').textContent = authMode === 'email' ? '填写自己的邮箱，直接领取资源。再次进入时请使用同一个邮箱。' : '用邮箱登录，获取 Workshop 和 Player Portal 入口。';
+    $('#auth-intro').textContent = authMode === 'email' ? copyText('emailLoginIntro') : copyText('loginIntro');
     let view;
     try { view = await api('/api/me'); } catch (error) { if (error.status !== 401) throw error; }
     message($('#boot-message'));

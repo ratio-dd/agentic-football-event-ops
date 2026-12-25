@@ -1,6 +1,21 @@
 export const $ = selector => document.querySelector(selector);
 export const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 export const appPath = path => (document.querySelector('meta[name=app-base-path]')?.content || '') + path;
+let runtimeConfig = null;
+export function setRuntimeConfig(config) { runtimeConfig = config; }
+export function runtimeEventConfig() { return runtimeConfig; }
+export function resolveCopyText(text, config = runtimeConfig) {
+  if (typeof text !== 'string' || !config) return '';
+  const tokens = {
+    workshop: config.labels.workshop, portal: config.labels.portal, teamCode: config.labels.teamCode,
+    eventCode: config.labels.eventCode, tutorial: config.labels.tutorial, resource: config.labels.resource,
+    team: config.labels.team, staff: config.labels.staff, brand: config.brand.name,
+  };
+  return text.replace(/\{(\w+)\}/g, (match, key) => tokens[key] ?? match);
+}
+export function copyText(key, config = runtimeConfig) {
+  return config ? resolveCopyText(config.copy[key] || '', config) : '';
+}
 export async function api(path, data) {
   let response;
   try { response = await fetch(appPath(path), { method: data === undefined ? 'GET' : 'POST', headers: data === undefined ? {} : { 'Content-Type': 'application/json' }, body: data === undefined ? undefined : JSON.stringify(data), signal: AbortSignal.timeout(12_000) }); }
@@ -11,10 +26,12 @@ export async function api(path, data) {
 }
 export function message(element, text = '', error = false) { element.textContent = text; element.classList.toggle('error', error); }
 export function resourceCards(resource, tutorialUrl = '') {
-  const code = (label, value) => `<p class="code-label">${label}</p><div class="code-box"><code>${escapeHtml(value)}</code><button class="button copy" type="button" data-copy="${escapeHtml(value)}" aria-label="复制 ${label}">复制</button></div><p class="copy-message message" role="status"></p>`;
-  const link = (label, url) => `<a class="button primary" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${label} ↗<span class="sr-only">（新标签页打开）</span></a>`;
-  const tutorial = tutorialUrl ? `<article class="tutorial-card"><h2>补充教程</h2><p class="hint">Workshop 遇到困难？跟着教程继续操作。</p><a id="tutorial" class="button quiet" href="${escapeHtml(tutorialUrl)}" target="_blank" rel="noopener noreferrer">查看补充教程 ↗<span class="sr-only">（新标签页打开）</span></a></article>` : '';
-  return `<article class="resource-card"><h2>Workshop</h2><p class="hint">创建并部署你的 5 个 agents。</p>${resource.workshopCode ? code('Event Code', resource.workshopCode) : ''}${link('进入 Workshop', resource.workshopUrl)}<p class="under-button">进入后，按 Workshop 页面提示登录。</p></article>${tutorial}<article class="resource-card"><h2>Player Portal</h2><p class="hint">配置球员，完成一场人机对战。</p>${code('Team Code', resource.gamePortalCode)}${link('打开 Player Portal', resource.gamePortalUrl)}<p class="under-button">进入后手动粘贴 Team Code。</p></article>`;
+  const config = runtimeConfig;
+  const labels = config.labels;
+  const code = (label, value) => `<p class="code-label">${escapeHtml(label)}</p><div class="code-box"><code>${escapeHtml(value)}</code><button class="button copy" type="button" data-copy="${escapeHtml(value)}" aria-label="复制 ${escapeHtml(label)}">复制</button></div><p class="copy-message message" role="status"></p>`;
+  const link = (label, url) => `<a class="button primary" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(label)} ↗<span class="sr-only">（新标签页打开）</span></a>`;
+  const tutorial = tutorialUrl && config.features.tutorial ? `<article class="tutorial-card"><h2>${escapeHtml(labels.tutorial)}</h2><p class="hint">${escapeHtml(copyText('tutorialHint'))}</p><a id="tutorial" class="button quiet" href="${escapeHtml(tutorialUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(copyText('viewTutorial'))} ↗<span class="sr-only">（新标签页打开）</span></a></article>` : '';
+  return `<article class="resource-card"><h2>${escapeHtml(labels.workshop)}</h2><p class="hint">${escapeHtml(copyText('workshopHint'))}</p>${resource.workshopCode ? code(labels.eventCode, resource.workshopCode) : ''}${link(copyText('enterWorkshop'), resource.workshopUrl)}<p class="under-button">${escapeHtml(copyText('workshopAfterOpen'))}</p></article>${tutorial}<article class="resource-card"><h2>${escapeHtml(labels.portal)}</h2><p class="hint">${escapeHtml(copyText('portalHint'))}</p>${code(labels.teamCode, resource.gamePortalCode)}${link(copyText('openPortal'), resource.gamePortalUrl)}<p class="under-button">${escapeHtml(copyText('portalAfterOpen'))}</p></article>`;
 }
 export function installCopy() {
   document.addEventListener('click', async event => {
@@ -26,7 +43,11 @@ export function installCopy() {
 }
 export async function loadConfig() {
   const config = await api('/api/config');
-  document.querySelectorAll('.event-name').forEach(node => { node.textContent = config.event.name; });
+  setRuntimeConfig(config.config);
+  document.querySelectorAll('.event-name').forEach(node => { node.textContent = config.config.brand.name; });
+  document.querySelectorAll('.event-label').forEach(node => { node.textContent = config.config.brand.label; });
   document.querySelectorAll('.demo-banner').forEach(node => { node.hidden = config.authMode !== 'demo'; });
+  const themeColor = document.querySelector('meta[name=theme-color]');
+  if (themeColor) themeColor.setAttribute('content', config.config.theme.primary);
   return config;
 }

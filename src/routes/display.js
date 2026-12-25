@@ -1,9 +1,11 @@
 import { publicTournament } from '../domain/competition.js';
+import { getEventConfig, publicConfig } from '../config/event-config.js';
+import { NotFoundError } from '../domain/errors.js';
 
 export function displayView(db, eventId) {
-  const event = db.prepare('SELECT name FROM events WHERE id = ?').get(eventId);
-  if (!event) return { event: { name: 'Agentic Football' }, tournament: null };
-  return { event: { name: event.name }, tournament: publicTournament(db, eventId) };
+  const config = getEventConfig(db, eventId);
+  if (!config.features.display) throw new NotFoundError('公开大屏未启用');
+  return { event: { name: config.brand.name }, tournament: publicTournament(db, eventId), config: publicConfig(config) };
 }
 
 export function displayRoutes({ db, eventId, method, pathname }) {

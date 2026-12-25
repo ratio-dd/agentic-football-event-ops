@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { ConflictError, NotFoundError, ValidationError } from './errors.js';
 import { nextTeamCode } from '../db/seed.js';
 import { claimResourceWithinTransaction, resourceForTeam } from './resource.js';
+import { getEventConfig } from '../config/event-config.js';
 
 export function teamView(db, eventId, teamId) {
   const team = db.prepare('SELECT id, code, qualified_at AS qualifiedAt, created_at AS createdAt FROM teams WHERE id = ? AND event_id = ?').get(teamId, eventId);
@@ -92,9 +93,10 @@ export function moveTeamMembers(db, eventId, sourceTeamId, input = {}) {
     }
     const beforeClaim = resourceForTeam(db, eventId, target.id);
     const claimed = claimResourceWithinTransaction(db, eventId, target.id);
+    const labels = getEventConfig(db, eventId).labels;
     const details = [`移动 ${ids.length} 人到 ${target.code}`];
-    if (releasedCode) details.push(`当地队伍清空，Team Code ${releasedCode} 已释放回库存`);
-    if (!beforeClaim && claimed) details.push(`目标队伍领取 Team Code ${claimed.gamePortalCode}`);
+    if (releasedCode) details.push(`当地队伍清空，${labels.teamCode} ${releasedCode} 已释放回库存`);
+    if (!beforeClaim && claimed) details.push(`目标队伍领取 ${labels.teamCode} ${claimed.gamePortalCode}`);
     audit(db, eventId, releasedCode ? 'team.merge' : 'team.member.move', target.id, details.join('；'));
     db.exec('COMMIT');
     return {
@@ -119,7 +121,8 @@ export function splitTeamMembers(db, eventId, sourceTeamId, input = {}) {
       if (update.run(created.id, eventId, source.id, id).changes !== 1) throw new ConflictError('队伍成员正在变化，请刷新后重试');
     }
     const claimed = claimResourceWithinTransaction(db, eventId, created.id);
-    audit(db, eventId, 'team.split', created.id, `从 ${source.code} 拆出 ${ids.length} 人组建新队伍${claimed ? `，领取 Team Code ${claimed.gamePortalCode}` : '，库存暂无可领取的 Team Code'}`);
+    const labels = getEventConfig(db, eventId).labels;
+    audit(db, eventId, 'team.split', created.id, `从 ${source.code} 拆出 ${ids.length} 人组建新队伍${claimed ? `，领取 ${labels.teamCode} ${claimed.gamePortalCode}` : `，库存暂无可领取的 ${labels.teamCode}`}`);
     db.exec('COMMIT');
     return { sourceTeam: teamView(db, eventId, source.id), newTeam: teamView(db, eventId, created.id), claimedCode: claimed?.gamePortalCode || null };
   } catch (error) { db.exec('ROLLBACK'); throw error; }
