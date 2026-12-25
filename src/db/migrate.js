@@ -1,7 +1,8 @@
+import { withTransaction } from './transaction.js';
+
 // Only the prior minimal schema is migrated. The original event-ops database stays separate.
 export function migrateV1(db) {
-  db.exec('BEGIN IMMEDIATE');
-  try {
+  withTransaction(db, () => {
     const configs = [];
     for (const event of db.prepare('SELECT id FROM events').all()) {
       const rows = db.prepare('SELECT DISTINCT workshop_url, workshop_code, game_portal_url FROM resources WHERE event_id = ?').all(event.id);
@@ -23,13 +24,12 @@ export function migrateV1(db) {
       ALTER TABLE resources_v2 RENAME TO resources;`);
     const update = db.prepare('UPDATE events SET workshop_url = ?, workshop_code = ?, game_portal_url = ? WHERE id = ?');
     for (const c of configs) update.run(c.workshop_url, c.workshop_code, c.game_portal_url, c.eventId);
-    db.exec('PRAGMA user_version = 2; COMMIT');
-  } catch (error) { db.exec('ROLLBACK'); throw error; }
+    db.exec('PRAGMA user_version = 2');
+  });
 }
 
 export function migrateV2(db) {
-  db.exec('BEGIN IMMEDIATE');
-  try {
+  withTransaction(db, () => {
     db.exec(`CREATE TABLE workshops (
       id TEXT PRIMARY KEY, event_id TEXT NOT NULL REFERENCES events(id),
       position INTEGER NOT NULL CHECK(position > 0), url TEXT NOT NULL DEFAULT '', code TEXT NOT NULL DEFAULT '',
@@ -49,13 +49,12 @@ export function migrateV2(db) {
       ALTER TABLE events DROP COLUMN workshop_url;
       ALTER TABLE events DROP COLUMN workshop_code;`);
     if (db.prepare('PRAGMA foreign_key_check').all().length) throw new Error('Workshop 关联升级校验失败，原数据已保留');
-    db.exec('PRAGMA user_version = 3; COMMIT');
-  } catch (error) { db.exec('ROLLBACK'); throw error; }
+    db.exec('PRAGMA user_version = 3');
+  });
 }
 
 export function migrateV3(db) {
-  db.exec('BEGIN IMMEDIATE');
-  try {
+  withTransaction(db, () => {
     db.exec(`CREATE TABLE participants_v4 (
       id TEXT PRIMARY KEY, event_id TEXT NOT NULL REFERENCES events(id), team_id TEXT NOT NULL,
       email TEXT NOT NULL, completed_at TEXT, created_at TEXT NOT NULL,
@@ -69,13 +68,12 @@ export function migrateV3(db) {
         team_id TEXT, detail TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS idx_audit_event_created ON audit_log(event_id, created_at);`);
     if (db.prepare('PRAGMA foreign_key_check').all().length) throw new Error('参与者队伍关系升级校验失败，原数据已保留');
-    db.exec('PRAGMA user_version = 4; COMMIT');
-  } catch (error) { db.exec('ROLLBACK'); throw error; }
+    db.exec('PRAGMA user_version = 4');
+  });
 }
 
 export function migrateV4(db) {
-  db.exec('BEGIN IMMEDIATE');
-  try {
+  withTransaction(db, () => {
     db.exec(`ALTER TABLE teams ADD COLUMN qualified_at TEXT;
       CREATE TABLE IF NOT EXISTS competitions (
         event_id TEXT PRIMARY KEY REFERENCES events(id), frozen_at TEXT NOT NULL);
@@ -114,16 +112,15 @@ export function migrateV4(db) {
         FOREIGN KEY(team_b_id, event_id) REFERENCES teams(id, event_id));
       CREATE INDEX IF NOT EXISTS idx_matches_event_stage_round ON matches(event_id, stage, round);`);
     if (db.prepare('PRAGMA foreign_key_check').all().length) throw new Error('赛程数据升级校验失败，原数据已保留');
-    db.exec('PRAGMA user_version = 5; COMMIT');
-  } catch (error) { db.exec('ROLLBACK'); throw error; }
+    db.exec('PRAGMA user_version = 5');
+  });
 }
 
 export function migrateV5(db) {
-  db.exec('BEGIN IMMEDIATE');
-  try {
+  withTransaction(db, () => {
     db.exec(`ALTER TABLE events ADD COLUMN config_json TEXT NOT NULL DEFAULT '{}';
       ALTER TABLE tournaments ADD COLUMN rules_json TEXT NOT NULL DEFAULT '{}';`);
     if (db.prepare('PRAGMA foreign_key_check').all().length) throw new Error('配置字段升级校验失败，原数据已保留');
-    db.exec('PRAGMA user_version = 6; COMMIT');
-  } catch (error) { db.exec('ROLLBACK'); throw error; }
+    db.exec('PRAGMA user_version = 6');
+  });
 }

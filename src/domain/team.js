@@ -3,6 +3,7 @@ import { ConflictError, NotFoundError, ValidationError } from './errors.js';
 import { nextTeamCode } from '../db/seed.js';
 import { claimResourceWithinTransaction, resourceForTeam } from './resource.js';
 import { getEventConfig } from '../config/event-config.js';
+import { withTransaction } from '../db/transaction.js';
 
 export function teamView(db, eventId, teamId) {
   const team = db.prepare('SELECT id, code, qualified_at AS qualifiedAt, created_at AS createdAt FROM teams WHERE id = ? AND event_id = ?').get(teamId, eventId);
@@ -76,8 +77,7 @@ export function moveTeamMembers(db, eventId, sourceTeamId, input = {}) {
   const ids = memberIds(input.memberIds);
   if (typeof input.targetTeamId !== 'string' || !input.targetTeamId) throw new ValidationError('请选择目标队伍');
   if (input.targetTeamId === sourceTeamId) throw new ValidationError('目标队伍不能与原队伍相同');
-  db.exec('BEGIN IMMEDIATE');
-  try {
+  return withTransaction(db, () => {
     const source = requireSourceMembers(db, eventId, sourceTeamId, ids);
     const target = requireTeam(db, eventId, input.targetTeamId);
     ensureTeamsUnlocked(db, eventId, [source.id, target.id]);
@@ -98,20 +98,18 @@ export function moveTeamMembers(db, eventId, sourceTeamId, input = {}) {
     if (releasedCode) details.push(`当地队伍清空，${labels.teamCode} ${releasedCode} 已释放回库存`);
     if (!beforeClaim && claimed) details.push(`目标队伍领取 ${labels.teamCode} ${claimed.gamePortalCode}`);
     audit(db, eventId, releasedCode ? 'team.merge' : 'team.member.move', target.id, details.join('；'));
-    db.exec('COMMIT');
     return {
       sourceTeam: remaining === 0 ? null : teamView(db, eventId, source.id),
       targetTeam: teamView(db, eventId, target.id),
       releasedCode,
       targetClaimedCode: !beforeClaim && claimed ? claimed.gamePortalCode : null,
     };
-  } catch (error) { db.exec('ROLLBACK'); throw error; }
+  });
 }
 
 export function splitTeamMembers(db, eventId, sourceTeamId, input = {}) {
   const ids = memberIds(input.memberIds);
-  db.exec('BEGIN IMMEDIATE');
-  try {
+  return withTransaction(db, () => {
     const source = requireSourceMembers(db, eventId, sourceTeamId, ids);
     ensureTeamsUnlocked(db, eventId, [source.id]);
     if (source.members.length - ids.length < 1) throw new ValidationError('请至少保留 1 名成员在原队伍；如需全部拆开请使用拆为单人队');
@@ -123,14 +121,12 @@ export function splitTeamMembers(db, eventId, sourceTeamId, input = {}) {
     const claimed = claimResourceWithinTransaction(db, eventId, created.id);
     const labels = getEventConfig(db, eventId).labels;
     audit(db, eventId, 'team.split', created.id, `从 ${source.code} 拆出 ${ids.length} 人组建新队伍${claimed ? `，领取 ${labels.teamCode} ${claimed.gamePortalCode}` : `，库存暂无可领取的 ${labels.teamCode}`}`);
-    db.exec('COMMIT');
     return { sourceTeam: teamView(db, eventId, source.id), newTeam: teamView(db, eventId, created.id), claimedCode: claimed?.gamePortalCode || null };
-  } catch (error) { db.exec('ROLLBACK'); throw error; }
+  });
 }
 
 export function dissolveTeam(db, eventId, sourceTeamId) {
-  db.exec('BEGIN IMMEDIATE');
-  try {
+  return withTransaction(db, () => {
     const source = requireTeam(db, eventId, sourceTeamId);
     ensureTeamsUnlocked(db, eventId, [source.id]);
     if (source.members.length <= 1) throw new ValidationError('单人队伍无需拆分');
@@ -146,7 +142,6 @@ export function dissolveTeam(db, eventId, sourceTeamId) {
       newTeams.push(teamView(db, eventId, created.id));
     }
     audit(db, eventId, 'team.dissolve', source.id, `${source.code} 拆为单人队：保留 ${keep.email}，另建 ${moveOut.length} 支队伍，领取 ${claimedCount} 份资源`);
-    db.exec('COMMIT');
     return { keptTeam: teamView(db, eventId, source.id), newTeams, claimedCount };
-  } catch (error) { db.exec('ROLLBACK'); throw error; }
+  });
 }

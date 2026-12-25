@@ -14,11 +14,12 @@ import { authRoutes } from './routes/auth.js';
 import { adminRoutes } from './routes/admin.js';
 import { participantRoutes } from './routes/participant.js';
 import { displayRoutes } from './routes/display.js';
-import { getEventConfig, resolveCopy, themeCss } from './config/event-config.js';
+import { getEventConfig, themeCss } from './config/event-config.js';
+import { escapeHtml, resolveCopyText } from '../public/copy-utils.js';
 
 const publicDirectory = fileURLToPath(new URL('../public/', import.meta.url));
 const contentTypes = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.csv': 'text/csv; charset=utf-8' };
-const staticFiles = new Set(['index.html', 'admin.html', 'display.html', 'styles.css', 'app.js', 'admin.js', 'display.js', 'shared.js', 'favicon.svg', 'resource-template.csv']);
+const staticFiles = new Set(['index.html', 'admin.html', 'display.html', 'styles.css', 'app.js', 'admin.js', 'display.js', 'shared.js', 'copy-utils.js', 'favicon.svg', 'resource-template.csv']);
 const maxJsonBodyBytes = 64 * 1024;
 async function readJson(request) {
   if (!(request.headers['content-type'] || '').startsWith('application/json')) throw new DomainError('请使用 JSON 请求', 415);
@@ -39,11 +40,10 @@ function sendJson(response, status, data) {
   response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
   response.end(status === 204 ? '' : JSON.stringify(data));
 }
-const escapeHtml = value => String(value ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 export function renderHtmlTemplate(content, config) {
   const data = {
     brand: config.brand, labels: config.labels, theme: config.theme, features: config.features, competition: config.competition,
-    copy: Object.fromEntries(Object.entries(config.copy).map(([key, value]) => [key, resolveCopy(value, config)])),
+    copy: Object.fromEntries(Object.entries(config.copy).map(([key, value]) => [key, resolveCopyText(value, config)])),
   };
   return content.replace(/\{\{\s*([\w.]+)\s*\}\}/g, (match, path) => {
     let value = data;

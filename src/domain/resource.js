@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { ConflictError, NotFoundError, ValidationError } from './errors.js';
 import { eventView, urlField } from './event.js';
 import { defaultEventConfig, getEventConfig } from '../config/event-config.js';
+import { withTransaction } from '../db/transaction.js';
 
 export const RESOURCE_CSV_HEADER = ['workshop_url', 'team_code'];
 function rowError(line, message) { return new ValidationError(`第 ${line} 行：${message}。本次未导入任何资源。`); }
@@ -56,8 +57,7 @@ export function resourceInventory(db, eventId) {
 export function importResourcesCsv(db, eventId, csv) {
   const labels = getEventConfig(db, eventId).labels;
   const records = parseResourceCsv(csv, labels);
-  db.exec('BEGIN IMMEDIATE');
-  try {
+  return withTransaction(db, () => {
     eventView(db, eventId);
     const result = { added: 0, skipped: 0 };
     const existing = db.prepare('SELECT r.id, w.url FROM resources r JOIN workshops w ON r.workshop_id = w.id AND r.event_id = w.event_id WHERE r.event_id = ? AND r.game_portal_code = ?');
@@ -80,8 +80,8 @@ export function importResourcesCsv(db, eventId, csv) {
       }
       insert.run(randomUUID(), eventId, record.gamePortalCode, workshopId, new Date().toISOString()); result.added++;
     }
-    db.exec('COMMIT'); return result;
-  } catch (error) { db.exec('ROLLBACK'); throw error; }
+    return result;
+  });
 }
 export function claimResourceWithinTransaction(db, eventId, teamId) {
   if (!db.prepare('SELECT id FROM teams WHERE id = ? AND event_id = ?').get(teamId, eventId)) throw new NotFoundError('未找到个人队伍');
@@ -99,9 +99,5 @@ export function claimResourceWithinTransaction(db, eventId, teamId) {
   return resource;
 }
 export function claimResource(db, eventId, teamId) {
-  db.exec('BEGIN IMMEDIATE');
-  try {
-    const resource = claimResourceWithinTransaction(db, eventId, teamId);
-    db.exec('COMMIT'); return resource;
-  } catch (error) { db.exec('ROLLBACK'); throw error; }
+  return withTransaction(db, () => claimResourceWithinTransaction(db, eventId, teamId));
 }

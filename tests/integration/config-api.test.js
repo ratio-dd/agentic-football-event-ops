@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { harness, seedResources } from '../helpers.js';
+import { eventId, harness, seedResources } from '../helpers.js';
 
 test('config API updates public templates, theme CSS, public config and feature gates', async t => {
   const h = await harness(t); seedResources(h.db, 2);
@@ -46,4 +46,19 @@ test('config API updates public templates, theme CSS, public config and feature 
   await staff.call('/api/admin/event/config', { features: { competition: true, teamGrouping: false } });
   assert.equal((await staff.call(`/api/admin/teams/${logged.data.team.id}/move`, { memberIds: [logged.data.participant.id], targetTeamId: 'other' })).status, 409);
   assert.equal((await staff.call('/api/admin/event/config', { theme: { primary: 'not-a-color' } })).status, 400);
+});
+
+test('corrupt event config is explicit and staff can reset it through the admin API', async t => {
+  const h = await harness(t);
+  const staff = h.client(); await staff.staff();
+  h.db.prepare('UPDATE events SET config_json = ? WHERE id = ?').run('{bad json', eventId);
+  const broken = await h.client().call('/api/config');
+  assert.equal(broken.status, 500);
+  assert.equal(broken.data.error.code, 'EVENT_CONFIG_CORRUPT');
+  const reset = await staff.call('/api/admin/event/config/reset', {});
+  assert.equal(reset.status, 200);
+  assert.equal(reset.data.config.brand.name, 'Agentic Football');
+  const recovered = await h.client().call('/api/config');
+  assert.equal(recovered.status, 200);
+  assert.equal(recovered.data.event.name, 'Agentic Football');
 });
