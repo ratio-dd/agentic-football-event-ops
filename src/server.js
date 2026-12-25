@@ -23,11 +23,11 @@ const staticFiles = new Set(['index.html', 'admin.html', 'display.html', 'styles
 const maxJsonBodyBytes = 64 * 1024;
 async function readJson(request) {
   if (!(request.headers['content-type'] || '').startsWith('application/json')) throw new DomainError('请使用 JSON 请求', 415);
-  if (Number(request.headers['content-length']) > maxJsonBodyBytes) { request.resume(); throw new PayloadTooLargeError('文件过大，请拆分为较小的 CSV 文件'); }
+  if (Number(request.headers['content-length']) > maxJsonBodyBytes) { request.resume(); throw new PayloadTooLargeError('请求内容过大，请缩小后重试'); }
   const chunks = []; let size = 0;
   for await (const chunk of request) {
     size += chunk.length;
-    if (size > maxJsonBodyBytes) throw new PayloadTooLargeError('文件过大，请拆分为较小的 CSV 文件');
+    if (size > maxJsonBodyBytes) throw new PayloadTooLargeError('请求内容过大，请缩小后重试');
     chunks.push(chunk);
   }
   let body;

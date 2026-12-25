@@ -37,3 +37,14 @@ export function hasValidCompetitionPlan(rules) {
   }
   return false;
 }
+
+export function knockoutFirstRound(qualifiers) {
+  if (!Array.isArray(qualifiers) || qualifiers.length < 2 || (qualifiers.length & (qualifiers.length - 1)) !== 0) {
+    throw new ValidationError('淘汰赛晋级队伍数量必须是大于等于 2 的 2 的幂');
+  }
+  const pairings = [];
+  for (let index = 0; index < qualifiers.length / 2; index += 1) {
+    pairings.push([qualifiers[index], qualifiers[qualifiers.length - 1 - index]]);
+  }
+  return pairings;
+}

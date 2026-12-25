@@ -16,8 +16,13 @@ export async function api(path, data) {
   let response;
   try { response = await fetch(appPath(path), { method: data === undefined ? 'GET' : 'POST', headers: data === undefined ? {} : { 'Content-Type': 'application/json' }, body: data === undefined ? undefined : JSON.stringify(data), signal: AbortSignal.timeout(12_000) }); }
   catch { throw new Error(copyText('uiNetworkError') || 'Network error'); }
-  const result = response.status === 204 ? null : await response.json();
+  let result = null;
+  if (response.status !== 204) {
+    const text = await response.text();
+    if (text) { try { result = JSON.parse(text); } catch { result = null; } }
+  }
   if (!response.ok) { const error = new Error(result?.error?.message || copyText('uiOperationFailed') || 'Request failed'); error.status = response.status; error.code = result?.error?.code; throw error; }
+  if (response.status !== 204 && result === null) throw new Error(copyText('uiOperationFailed') || 'Request failed');
   return result;
 }
 export function message(element, text = '', error = false) { element.textContent = text; element.classList.toggle('error', error); }

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { ConflictError, DomainError, NotFoundError, ValidationError } from './errors.js';
 import { getEventConfig } from '../config/event-config.js';
-import { competitionPlan } from './competition-plan.js';
+import { competitionPlan, knockoutFirstRound } from './competition-plan.js';
 import { withTransaction } from '../db/transaction.js';
 
 function now() { return new Date().toISOString(); }
@@ -268,16 +268,14 @@ export function generateKnockout(db, eventId) {
     qualifiers.push(...standingsFor(db, eventId, tournament, groupId, codes).slice(0, tournament.qualifiersPerGroup).map(row => row.teamId));
   }
   if (qualifiers.length !== plan.totalQualifiers) throw new ConflictError('晋级队伍数量与规则不一致，请核对小组赛结果', 409);
-  let bracketSize = 1; while (bracketSize < qualifiers.length) bracketSize *= 2;
-  if (bracketSize !== qualifiers.length) throw new ConflictError('晋级队伍数量不足以生成完整淘汰赛', 409);
-  const seeds = [...qualifiers];
-  const totalRounds = Math.max(1, Math.log2(bracketSize));
+  const pairings = knockoutFirstRound(qualifiers);
+  const totalRounds = Math.max(1, Math.log2(qualifiers.length));
   return withTransaction(db, () => {
     const createdAt = now();
     const insert = db.prepare(`INSERT INTO matches (id, event_id, stage, round, placement, team_a_id, team_b_id, status, created_at)
       VALUES (?, ?, 'knockout', 1, ?, ?, ?, 'ready', ?)`);
-    for (let index = 0; index < bracketSize / 2; index += 1) {
-      insert.run(randomUUID(), eventId, totalRounds === 1 ? 'final' : '', seeds[index], seeds[bracketSize - 1 - index], createdAt);
+    for (const [teamA, teamB] of pairings) {
+      insert.run(randomUUID(), eventId, totalRounds === 1 ? 'final' : '', teamA, teamB, createdAt);
     }
     db.prepare('UPDATE tournaments SET status = \'knockout\', current_knockout_round = 1, total_knockout_rounds = ? WHERE event_id = ?').run(totalRounds, eventId);
     audit(db, eventId, 'tournament.knockout.generated', `生成 ${qualifiers.length} 支队伍的淘汰赛首轮`);

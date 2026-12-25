@@ -22,6 +22,16 @@ test('Proxy address cannot be rotated with an untrusted X-Forwarded-For prefix',
   guard(request, '/api/auth/email'); request.headers['x-forwarded-for'] = '192.0.2.99, 198.51.100.5';
   assert.throws(() => guard(request, '/api/auth/email'), { statusCode: 429 });
 });
+test('Full rate-limit bucket table evicts the oldest key instead of rejecting every new key', () => {
+  let time = 0; const guard = createRequestGuard({ now: () => time, otpPerIp: 1, otpPerMinute: 100, adminPerIp: 1, maxBuckets: 2 });
+  const request = ip => ({ method: 'POST', headers: {}, socket: { remoteAddress: ip } });
+  guard(request('a'), '/api/auth/login');
+  guard(request('b'), '/api/auth/login');
+  guard(request('c'), '/api/auth/login');
+  assert.throws(() => guard(request('c'), '/api/auth/login'), { code: 'RATE_LIMIT' });
+  assert.doesNotThrow(() => guard(request('a'), '/api/auth/login'));
+});
+
 test('Global rate limit spans IPs and expires without blocking health or resource reads', () => {
   let time = 0; const guard = createRequestGuard({ now: () => time, otpPerMinute: 1 });
   const request = ip => ({ method: 'POST', headers: {}, socket: { remoteAddress: ip } });

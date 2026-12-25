@@ -124,3 +124,20 @@ export function migrateV5(db) {
     db.exec('PRAGMA user_version = 6');
   });
 }
+
+export function migrateV6(db) {
+  withTransaction(db, () => {
+    db.exec('ALTER TABLE events ADD COLUMN next_team_seq INTEGER NOT NULL DEFAULT 1');
+    const update = db.prepare('UPDATE events SET next_team_seq = ? WHERE id = ?');
+    for (const event of db.prepare('SELECT id FROM events').all()) {
+      let max = 0;
+      for (const { code } of db.prepare('SELECT code FROM teams WHERE event_id = ?').all(event.id)) {
+        const match = /^T-(\d+)$/.exec(code);
+        if (match) max = Math.max(max, Number(match[1]));
+      }
+      update.run(max + 1, event.id);
+    }
+    if (db.prepare('PRAGMA foreign_key_check').all().length) throw new Error('队伍编号序列升级校验失败，原数据已保留');
+    db.exec('PRAGMA user_version = 7');
+  });
+}

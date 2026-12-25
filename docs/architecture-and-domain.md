@@ -14,6 +14,8 @@
 
 2026-12-25 更新（v6）：活动可配置化进入数据库与页面。新增 `events.config_json` 与 `tournaments.rules_json`（SQLite v6）；`src/config/event-config.js` 统一维护默认配置与校验。品牌名/副标题、术语、主要文案、主题色、功能开关（组队/赛程/大屏/教程）与比赛规则来自活动配置：HTML 用占位符由服务端渲染，主题色由 `/theme.css` 输出 CSS 变量；赛程生成时快照比赛规则，之后修改配置不影响现有赛程。已有赛程时拒绝修改比赛规则。`config.brand.name` 是活动名称的读取来源，启动播种不再覆盖已有活动名称。`src/domain/competition-plan.js` 统一校验分组与晋级不变量，配置保存、冻结名单和生成小组赛共用。匿名 `/api/config` 只返回公开活动名称与页面配置，不返回 Workshop 入口或 Event Code。领域写事务统一使用 `src/db/transaction.js` 的 `withTransaction`，嵌套调用会被明确拒绝，`npm run lint` 的静态检查禁止在事务模块之外直接写事务 SQL。损坏的 `config_json` 和 `rules_json` 会显式报错并写日志，后台可通过 `/api/admin/event/config/reset` 恢复默认配置。HTML 转义与文案 token 解析由 `public/copy-utils.js` 在服务端和浏览器之间共享。`getEventConfig` 按数据库与活动缓存深度冻结的校验快照，并用原始 `name/config_json` 指纹检测变化；重复读取避免重复 JSON 解析和字段校验。`src/domain/event-settings.js` 统一 `config + resources` 读模型与原子更新命令：`eventSettingsView` 返回单一 `settings`，`updateEventSettings` 在同一个事务内先更新配置再更新入口资源，任一步失败整体回滚；后台状态不再分叉返回 `event`/`config`，旧写入路由只作为兼容别名复用同一更新管线。公开页面、脚本和样式中不再保留固定中文文案或十六进制颜色：HTML 模板使用 `{{copy.*}}` 占位符，JS 使用 `copyText(key, vars)`，主题色和移动端资源标签通过 `/theme.css` 变量输出；`npm run lint` 和静态契约测试会拒绝新增硬编码中文文案或 CSS 颜色。
 
+2026-12-25 更新（v7）：低优先级审查项收紧。SQLite v7 为 `events` 增加 `next_team_seq`，队伍编号单调递增且删除后不复用；拥有参赛确认的队伍不能因移出全部成员被静默删除。淘汰赛首轮配对抽成纯函数 `knockoutFirstRound`，固定为首尾配对并有快照测试；积分同分仍按净胜球、进球数、队号字典序。限流桶满时淘汰最旧桶而不是拒绝所有新 key；前端 `api()` 对反向代理返回的非 JSON 响应转为普通 HTTP 错误；请求体超限文案与 CSV 场景解耦。
+
 功能范围以[产品设计](../AFC%20Workbench%20MVP%20Rebuild%20Spec%20v0.1.md)为准，术语见[领域词汇](../CONTEXT.md)。已确认保留本地 Team，一人自动创建一队。以下模块划分、字段、接口及运行方式作为后续设计依据。
 
 推进顺序：架构与领域模型审阅 → 页面表现与交互审阅 → 根据两者设计反馈验证闭环 → 实现 demo。前三步已通过，本地 demo 已按此实现。

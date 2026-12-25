@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { openDatabase } from '../../src/db/sqlite.js';
 import { defaultEventConfig, updateEventConfig } from '../../src/config/event-config.js';
-import { competitionPlan, validateCompetitionRules } from '../../src/domain/competition-plan.js';
+import { competitionPlan, validateCompetitionRules, knockoutFirstRound } from '../../src/domain/competition-plan.js';
 import { ensureParticipant } from '../../src/domain/participant.js';
 import { claimResource } from '../../src/domain/resource.js';
 import { competitionView, freezeRoster, setQualification } from '../../src/domain/competition.js';
@@ -26,6 +26,14 @@ test('competition plan rejects configurations that would create empty or one-tea
   for (const count of [5, 6, 7, 9, 10]) assert.throws(() => competitionPlan(rules, count), /每组至少需要 2 队/);
   assert.throws(() => competitionPlan({ ...base, minTeams: 2, maxTeams: 32, maxTeamsPerGroup: 3, qualifiersPerGroup: 2 }, 7), /每组至少需要 2 队/);
   assert.throws(() => competitionPlan(rules, 1), /参赛队伍须为/);
+});
+
+test('knockout seeding is explicit, deterministic and pairs top seeds against bottom seeds', () => {
+  assert.deepEqual(knockoutFirstRound(['A1', 'A2', 'B1', 'B2']), [['A1', 'B2'], ['A2', 'B1']]);
+  assert.deepEqual(knockoutFirstRound(['A1', 'A2', 'B1', 'B2', 'C1', 'C2', 'D1', 'D2']), [
+    ['A1', 'D2'], ['A2', 'D1'], ['B1', 'C2'], ['B2', 'C1'],
+  ]);
+  assert.throws(() => knockoutFirstRound(['A1', 'B1', 'C1']), /2 的幂/);
 });
 
 test('config save rejects non-power-of-two qualifiers and rules with no usable team count', t => {

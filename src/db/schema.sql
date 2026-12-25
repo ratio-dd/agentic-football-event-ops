@@ -8,6 +8,7 @@ CREATE TABLE IF NOT EXISTS events (
   tutorial_url TEXT NOT NULL DEFAULT '',
   game_portal_url TEXT NOT NULL DEFAULT '',
   config_json TEXT NOT NULL DEFAULT '{}',
+  next_team_seq INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS workshops (
@@ -124,4 +125,4 @@ CREATE TABLE IF NOT EXISTS matches (
   FOREIGN KEY(team_b_id, event_id) REFERENCES teams(id, event_id)
 );
 CREATE INDEX IF NOT EXISTS idx_matches_event_stage_round ON matches(event_id, stage, round);
-PRAGMA user_version = 6;
+PRAGMA user_version = 7;

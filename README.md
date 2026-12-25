@@ -81,7 +81,7 @@ CSV 每行填写完整 Workshop URL 与对应 Team Code，同一链接可重复�
 - 选定成员拆为新队伍：原队伍保留自己的资源，新队伍自动领取一份可用资源（库存为空则暂不分配）。
 - 整队拆为单人队：保留最早成员与原队伍资源，其他成员各自新建单人队伍并领取可用资源。
 
-参与者页面显示自己的队伍编号、同队成员邮箱及共用资源。合并、拆分、移动与解散动作写入 `audit_log`，工作人员后台显示最近操作记录。
+参与者页面显示自己的队伍编号、同队成员邮箱及共用资源。合并、拆分、移动与解散动作写入 `audit_log`，工作人员后台显示最近操作记录。队伍编号由活动级单调序列分配（SQLite v7 `events.next_team_seq`），队伍被清空或删除后编号不会复用；已确认参赛的队伍不能通过移出全部成员被静默删除，须先取消参赛确认。
 
 ## 赛程与积分
 
@@ -90,7 +90,7 @@ CSV 每行填写完整 Workshop URL 与对应 Team Code，同一链接可重复�
 - 队伍领取资源后可在“组队管理”中确认参赛；冻结名单前仍可取消。已冻结队伍不能再移动成员、拆分或解散。
 - 冻结当前全部已确认参赛队伍（4–32 支），然后生成小组赛。小组数量为不小于 `ceil(队伍数 / 4)` 的最小 2 的幂，每组最多 4 队，采用单循环。
 - 每轮只录入当前轮比分；小组赛 3/1/0 积分，同分按净胜球、进球数、本地队伍编号排序。当前轮全部完成后才能进入下一轮。
-- 全部小组赛结束后每组前 2 名晋级淘汰赛，按标准种子对阵单场淘汰；淘汰赛不允许平局。半决赛结束后自动生成冠亚军决赛和三四名决赛，逐轮录入赛果。
+- 全部小组赛结束后每组前 2 名晋级淘汰赛，按标准种子对阵单场淘汰；淘汰赛不允许平局。半决赛结束后自动生成冠亚军决赛和三四名决赛，逐轮录入赛果。种子规则是确定性的：晋级队伍按小组编号、组内名次排列，首轮按 `1 vs N, 2 vs N-1` 首尾配对；2 个小组时首轮为交叉对阵，4 个及以上小组时不额外保证回避同组重逢。当前不发随机签，若未来改为抽签需记录种子/结果并替换测试。
 - 作废赛程会删除全部赛果并解除名单冻结，但保留队伍参赛确认；可重新冻结并生成新赛程。
 - 已确认参赛的队伍在参与者页面看到自己的小组积分、对阵与赛果。资格确认、冻结、生成、录赛果、推进轮次与作废都写入 `audit_log`。
 
@@ -104,7 +104,7 @@ CSV 每行填写完整 Workshop URL 与对应 Team Code，同一链接可重复�
 
 ## 活动配置（品牌、文案、主题、开关与规则）
 
-活动级配置保存在 `events.config_json`（SQLite v6），默认值只在 `src/config/event-config.js` 维护一份，主要品牌、术语、主题变量和文案由配置驱动。统一事件设置由 `src/domain/event-settings.js` 的 `eventSettingsView`（`config` + `resources`）和 `updateEventSettings`（单个事务原子保存配置与入口资源）管理；工作人员页“活动配置”可编辑入口、教程、品牌、功能开关、比赛规则、主题颜色及术语/文案 JSON。`GET /api/admin/state` 只返回一份 `settings` 模型，`POST /api/admin/event/settings` 是统一保存入口；旧的 `/api/admin/event` 与 `/api/admin/event/config` 仅作为兼容别名走同一更新管线。配置 JSON 或赛程规则快照损坏时会返回明确的 `EVENT_CONFIG_CORRUPT` / `TOURNAMENT_RULES_CORRUPT` 错误并记录日志，不再静默回退默认值；工作人员可用 `POST /api/admin/event/config/reset` 恢复默认配置。所有领域写事务统一走 `src/db/transaction.js` 的 `withTransaction`，静态检查禁止在事务模块之外手写 `BEGIN/COMMIT/ROLLBACK`。服务端和浏览器共用的 HTML 转义与文案 token 解析放在 `public/copy-utils.js`。配置读取按数据库与活动缓存不可变校验快照；原始 `name/config_json` 变化时自动失效，因此常规读取不再重复解析和校验整份配置。公开页面模板、脚本和样式不再包含固定中文文案或十六进制颜色：所有页面标签、按钮、提示、确认信息和主题色均来自事件配置或 `/theme.css` 变量（包括移动端资源标签），`npm run lint` 与静态契约测试会拒绝回退。
+活动级配置保存在 `events.config_json`（SQLite v7），默认值只在 `src/config/event-config.js` 维护一份，主要品牌、术语、主题变量和文案由配置驱动。统一事件设置由 `src/domain/event-settings.js` 的 `eventSettingsView`（`config` + `resources`）和 `updateEventSettings`（单个事务原子保存配置与入口资源）管理；工作人员页“活动配置”可编辑入口、教程、品牌、功能开关、比赛规则、主题颜色及术语/文案 JSON。`GET /api/admin/state` 只返回一份 `settings` 模型，`POST /api/admin/event/settings` 是统一保存入口；旧的 `/api/admin/event` 与 `/api/admin/event/config` 仅作为兼容别名走同一更新管线。配置 JSON 或赛程规则快照损坏时会返回明确的 `EVENT_CONFIG_CORRUPT` / `TOURNAMENT_RULES_CORRUPT` 错误并记录日志，不再静默回退默认值；工作人员可用 `POST /api/admin/event/config/reset` 恢复默认配置。所有领域写事务统一走 `src/db/transaction.js` 的 `withTransaction`，静态检查禁止在事务模块之外手写 `BEGIN/COMMIT/ROLLBACK`。服务端和浏览器共用的 HTML 转义与文案 token 解析放在 `public/copy-utils.js`。配置读取按数据库与活动缓存不可变校验快照；原始 `name/config_json` 变化时自动失效，因此常规读取不再重复解析和校验整份配置。公开页面模板、脚本和样式不再包含固定中文文案或十六进制颜色：所有页面标签、按钮、提示、确认信息和主题色均来自事件配置或 `/theme.css` 变量（包括移动端资源标签），`npm run lint` 与静态契约测试会拒绝回退。
 
 配置段落：
 
@@ -178,7 +178,7 @@ npm run test:e2e
 
 Node 检查覆盖领域、真实 HTTP、权限、并发领取、导入保护和文件数据库重启。Playwright 用真实前后端跑两类页面及异常恢复，覆盖 1365×768 桌面和 390×844 窄屏。其独立数据库为 `.local-data/minimal-e2e-v3.db`，每个浏览器用例清理该测试库，不能放入真实数据。截图和运行信息位于 `output/playwright/minimal-demo/`。
 
-macOS 浏览器测试默认使用本机 Chrome；CI 使用 Playwright Chromium。当前结果为 88 项 Node 检查、12 项浏览器用例和语法检查通过，覆盖活动配置、统一事件设置与后台编辑界面、配置快照缓存、模板渲染契约、全公开文案与颜色配置化静态检查、配置规则与赛程不变量、配置损坏恢复、事务回滚、共享文案工具、组队与资源分配、参赛确认、小组赛、积分、淘汰赛、参与者赛程与公开只读大屏。自动化中的 Cognito 响应由测试替身提供，不发送邮件；真实收信与人工提供验证码的浏览器验证单独记录。历史验证记录见 [demo 验证报告](docs/demo-validation.md)，其计数为各阶段历史结果。
+macOS 浏览器测试默认使用本机 Chrome；CI 使用 Playwright Chromium。当前结果为 93 项 Node 检查、12 项浏览器用例和语法检查通过，覆盖活动配置、统一事件设置与后台编辑界面、配置快照缓存、模板渲染契约、全公开文案与颜色配置化静态检查、配置规则与赛程不变量、配置损坏恢复、事务回滚、共享文案工具、队伍编号单调序列、淘汰赛种子快照、限流桶回收、客户端非 JSON 响应处理、组队与资源分配、参赛确认、小组赛、积分、淘汰赛、参与者赛程与公开只读大屏。自动化中的 Cognito 响应由测试替身提供，不发送邮件；真实收信与人工提供验证码的浏览器验证单独记录。历史验证记录见 [demo 验证报告](docs/demo-validation.md)，其计数为各阶段历史结果。
 
 ## 设计依据
 
