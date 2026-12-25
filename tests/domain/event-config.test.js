@@ -68,6 +68,21 @@ test('staff event name and config survive a restart even when EVENT_NAME is set'
   assert.equal(db.prepare('SELECT name FROM events WHERE id = ?').get(eventId).name, 'Community Lab');
 });
 
+test('config reads reuse a frozen validated snapshot and refresh when stored config changes', t => {
+  const db = fixture(t);
+  const first = getEventConfig(db, eventId);
+  assert.equal(first, getEventConfig(db, eventId));
+  assert.equal(Object.isFrozen(first), true);
+  assert.equal(Object.isFrozen(first.labels), true);
+  assert.equal(Object.isFrozen(first.competition.points), true);
+  updateEventConfig(db, eventId, { brand: { name: 'Next Lab' } });
+  const next = getEventConfig(db, eventId);
+  assert.notEqual(next, first);
+  assert.equal(next.brand.name, 'Next Lab');
+  assert.equal(Object.isFrozen(next), true);
+  assert.equal(getEventConfig(db, eventId), next);
+});
+
 test('corrupt stored config fails explicitly and reset restores a valid config', t => {
   const db = fixture(t);
   updateEventConfig(db, eventId, { brand: { name: 'Broken Lab' } });
