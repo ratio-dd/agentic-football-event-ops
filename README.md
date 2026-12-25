@@ -104,7 +104,7 @@ CSV 每行填写完整 Workshop URL 与对应 Team Code，同一链接可重复�
 
 ## 活动配置（品牌、文案、主题、开关与规则）
 
-活动级配置保存在 `events.config_json`（SQLite v6），默认值只在 `src/config/event-config.js` 维护一份，主要品牌、术语、主题变量和文案由配置驱动。当前配置由 `GET /api/config`、工作人员状态接口和 `POST /api/admin/event/config` 读写；面向人的管理界面后续补充。配置 JSON 或赛程规则快照损坏时会返回明确的 `EVENT_CONFIG_CORRUPT` / `TOURNAMENT_RULES_CORRUPT` 错误并记录日志，不再静默回退默认值；工作人员可用 `POST /api/admin/event/config/reset` 恢复默认配置。所有领域写事务统一走 `src/db/transaction.js` 的 `withTransaction`，静态检查禁止在事务模块之外手写 `BEGIN/COMMIT/ROLLBACK`。服务端和浏览器共用的 HTML 转义与文案 token 解析放在 `public/copy-utils.js`。配置读取按数据库与活动缓存不可变校验快照；原始 `name/config_json` 变化时自动失效，因此常规读取不再重复解析和校验整份配置。
+活动级配置保存在 `events.config_json`（SQLite v6），默认值只在 `src/config/event-config.js` 维护一份，主要品牌、术语、主题变量和文案由配置驱动。统一事件设置由 `src/domain/event-settings.js` 的 `eventSettingsView`（`config` + `resources`）和 `updateEventSettings`（单个事务原子保存配置与入口资源）管理；工作人员页“活动配置”可编辑入口、教程、品牌、功能开关、比赛规则、主题颜色及术语/文案 JSON。`GET /api/admin/state` 只返回一份 `settings` 模型，`POST /api/admin/event/settings` 是统一保存入口；旧的 `/api/admin/event` 与 `/api/admin/event/config` 仅作为兼容别名走同一更新管线。配置 JSON 或赛程规则快照损坏时会返回明确的 `EVENT_CONFIG_CORRUPT` / `TOURNAMENT_RULES_CORRUPT` 错误并记录日志，不再静默回退默认值；工作人员可用 `POST /api/admin/event/config/reset` 恢复默认配置。所有领域写事务统一走 `src/db/transaction.js` 的 `withTransaction`，静态检查禁止在事务模块之外手写 `BEGIN/COMMIT/ROLLBACK`。服务端和浏览器共用的 HTML 转义与文案 token 解析放在 `public/copy-utils.js`。配置读取按数据库与活动缓存不可变校验快照；原始 `name/config_json` 变化时自动失效，因此常规读取不再重复解析和校验整份配置。
 
 配置段落：
 
@@ -143,9 +143,11 @@ HTML 页面使用 `{{brand.name}}`、`{{labels.workshop}}`、`{{copy.completionC
 | `GET /api/me` | 只读当前身份、个人资源、队伍与赛程 |
 | `GET /api/display` | 公开只读大屏数据：活动名、赛程、积分与对阵，不含参与者邮箱或资源 |
 | `POST /api/me/resource` | 重新取回或领取自己的资源，可重复调用 |
-| `GET /api/admin/state` | 工作人员查看活动配置、统一库存、名单、队伍与最近组队记录 |
+| `GET /api/admin/state` | 工作人员查看统一 `settings`、库存、名单、队伍与最近组队记录 |
 | `POST /api/admin/event` | 工作人员原子保存 `workshops` 列表与公共 `gamePortalUrl` |
-| `POST /api/admin/event/config` | 部分更新活动品牌、文案、主题、功能开关与比赛规则 |
+| `POST /api/admin/event/settings` | 统一保存 `config` 与 `resources`；任一校验失败则全部回滚 |
+| `POST /api/admin/event` | 兼容别名：按 `resources` 保存活动入口与教程 |
+| `POST /api/admin/event/config` | 兼容别名：按 `config` 保存活动品牌、文案、主题、功能开关与比赛规则 |
 | `POST /api/admin/event/config/reset` | 清空损坏或不需要的配置，恢复默认活动配置 |
 | `POST /api/admin/resources/import` | 提交 `csv` 和所选 `workshopId`，整批导入绑定资源 |
 | `POST /api/admin/participants/:id/completion` | 设置明确的 `completed: true/false` |
@@ -176,7 +178,7 @@ npm run test:e2e
 
 Node 检查覆盖领域、真实 HTTP、权限、并发领取、导入保护和文件数据库重启。Playwright 用真实前后端跑两类页面及异常恢复，覆盖 1365×768 桌面和 390×844 窄屏。其独立数据库为 `.local-data/minimal-e2e-v3.db`，每个浏览器用例清理该测试库，不能放入真实数据。截图和运行信息位于 `output/playwright/minimal-demo/`。
 
-macOS 浏览器测试默认使用本机 Chrome；CI 使用 Playwright Chromium。当前结果为 86 项 Node 检查、11 项浏览器用例和语法检查通过，覆盖活动配置、配置快照缓存、模板渲染契约、配置规则与赛程不变量、配置损坏恢复、事务回滚、共享文案工具、组队与资源分配、参赛确认、小组赛、积分、淘汰赛、参与者赛程与公开只读大屏。自动化中的 Cognito 响应由测试替身提供，不发送邮件；真实收信与人工提供验证码的浏览器验证单独记录。历史验证记录见 [demo 验证报告](docs/demo-validation.md)，其计数为各阶段历史结果。
+macOS 浏览器测试默认使用本机 Chrome；CI 使用 Playwright Chromium。当前结果为 87 项 Node 检查、12 项浏览器用例和语法检查通过，覆盖活动配置、统一事件设置与后台编辑界面、配置快照缓存、模板渲染契约、配置规则与赛程不变量、配置损坏恢复、事务回滚、共享文案工具、组队与资源分配、参赛确认、小组赛、积分、淘汰赛、参与者赛程与公开只读大屏。自动化中的 Cognito 响应由测试替身提供，不发送邮件；真实收信与人工提供验证码的浏览器验证单独记录。历史验证记录见 [demo 验证报告](docs/demo-validation.md)，其计数为各阶段历史结果。
 
 ## 设计依据
 

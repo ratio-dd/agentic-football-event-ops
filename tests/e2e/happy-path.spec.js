@@ -9,7 +9,7 @@ function csv(base, count = 2, longCode = false) {
 test.beforeEach(() => {
   // Only the dedicated E2E database is reset. No application reset endpoint exists.
   const db = openDatabase('.local-data/minimal-e2e-v3.db');
-  db.exec("BEGIN IMMEDIATE; DELETE FROM audit_log; DELETE FROM matches; DELETE FROM tournament_group_teams; DELETE FROM tournament_groups; DELETE FROM tournaments; DELETE FROM competition_teams; DELETE FROM competitions; DELETE FROM resources; DELETE FROM participants; DELETE FROM teams; DELETE FROM workshops WHERE position > 1; UPDATE workshops SET url = '', code = ''; UPDATE events SET game_portal_url = '', tutorial_url = ''; COMMIT"); db.close();
+  db.exec("BEGIN IMMEDIATE; DELETE FROM audit_log; DELETE FROM matches; DELETE FROM tournament_group_teams; DELETE FROM tournament_groups; DELETE FROM tournaments; DELETE FROM competition_teams; DELETE FROM competitions; DELETE FROM resources; DELETE FROM participants; DELETE FROM teams; DELETE FROM workshops WHERE position > 1; UPDATE workshops SET url = '', code = ''; UPDATE events SET game_portal_url = '', tutorial_url = '', config_json = '{}', name = 'Agentic Football'; COMMIT"); db.close();
 });
 async function staffLogin(page) {
   await page.goto('/admin'); await page.getByLabel('密码', { exact: true }).fill('admin-password');
@@ -276,10 +276,10 @@ test('Shared settings save/retry, pending edits, one inventory and activity-path
     await admin.getByLabel('Player Portal URL', { exact: true }).fill(baseURL + '/2026-autumn-events/demo/player-portal');
     await admin.locator('#refresh').click(); await expect(admin.locator('#refresh')).toBeEnabled();
     await expect(admin.getByLabel('Event Code（可选）', { exact: true })).toHaveValue('SHARED');
-    await admin.route('**/api/admin/event', route => route.fulfill({ status: 503, json: { error: { message: '未能保存，请重试' } } }));
+    await admin.route('**/api/admin/event/settings', route => route.fulfill({ status: 503, json: { error: { message: '未能保存，请重试' } } }));
     await admin.locator('#settings-save').click(); await expect(admin.locator('#settings-message')).toContainText('未能保存');
     await expect(admin.getByLabel('Event Code（可选）', { exact: true })).toHaveValue('SHARED');
-    await admin.unroute('**/api/admin/event'); await admin.locator('#settings-save').click();
+    await admin.unroute('**/api/admin/event/settings'); await admin.locator('#settings-save').click();
     await expect(admin.locator('#settings-message')).toContainText('已保存');
     await user.getByRole('button', { name: '刷新资源', exact: true }).click(); await expect(user.locator('#resources')).toContainText('ONE');
     await admin.locator('#refresh').click(); await expect(admin.locator('#inventory')).toHaveText('资源共 2 份 · 已领取 1 份 · 剩余 1 份');
@@ -446,4 +446,45 @@ test('staff runs qualification, group stage, knockout and participant sees sched
     expect(await pages[0].locator('.standings td').first().evaluate(cell => getComputedStyle(cell).display)).toBe('table-cell');
     await evidence(s.admin, testInfo, 'competition-mobile', 'staff');
   } finally { await Promise.all(extraContexts.map(context => context.close())); await s.close(); }
+});
+
+test('staff edits brand, theme, labels, features and competition rules in the unified settings UI', async ({ browser, baseURL }) => {
+  const adminContext = await browser.newContext({ baseURL }); const admin = await adminContext.newPage();
+  try {
+    await staffLogin(admin); await admin.locator('#toggle-settings').click();
+    await admin.locator('summary').filter({ hasText: '品牌与功能开关' }).click();
+    await admin.locator('#brand-name').fill('Config Lab');
+    await admin.locator('#brand-label').fill('Lab Portal');
+    await admin.getByLabel('补充教程', { exact: true }).uncheck();
+    await admin.locator('summary').filter({ hasText: '主题颜色' }).click();
+    await admin.locator('#theme-settings input[data-theme="primary"]').fill('#224466');
+    await admin.locator('summary').filter({ hasText: '术语与文案' }).click();
+    const labels = JSON.parse(await admin.locator('#labels-json').inputValue());
+    labels.workshop = 'Lab';
+    await admin.locator('#labels-json').fill(JSON.stringify(labels, null, 2));
+    await admin.locator('summary').filter({ hasText: '比赛规则' }).click();
+    await admin.locator('#rule-min-teams').fill('2');
+    await admin.locator('#rule-max-teams').fill('8');
+    await admin.locator('#rule-max-teams-per-group').fill('2');
+    await admin.locator('#rule-qualifiers-per-group').fill('1');
+    await admin.locator('#rule-win').fill('2');
+    await admin.locator('#rule-third-place').uncheck();
+    await admin.locator('#portal-url').fill(baseURL + '/2026-autumn-events/demo/player-portal');
+    await admin.locator('#settings-save').click();
+    await expect(admin.locator('#settings-message')).toContainText('已保存');
+    const config = await admin.evaluate(async () => (await fetch(document.querySelector('meta[name=app-base-path]').content + '/api/config')).json());
+    expect(config.config.brand.name).toBe('Config Lab');
+    expect(config.config.brand.label).toBe('Lab Portal');
+    expect(config.config.labels.workshop).toBe('Lab');
+    expect(config.config.theme.primary).toBe('#224466');
+    expect(config.config.features.tutorial).toBe(false);
+    expect(config.config.competition).toMatchObject({ minTeams: 2, maxTeams: 8, maxTeamsPerGroup: 2, qualifiersPerGroup: 1, points: { win: 2, draw: 1, loss: 0 }, thirdPlace: false });
+    const css = await admin.evaluate(async () => (await fetch(document.querySelector('meta[name=app-base-path]').content + '/theme.css')).text());
+    expect(css).toContain('--event-primary:#224466');
+    await admin.reload(); await expect(admin.locator('.event-name')).toHaveText('Config Lab');
+    await admin.locator('#toggle-settings').click();
+    await expect(admin.locator('#brand-name')).toHaveValue('Config Lab');
+    await expect(admin.locator('#rule-win')).toHaveValue('2');
+    await expect(admin.getByLabel('补充教程', { exact: true })).not.toBeChecked();
+  } finally { await adminContext.close(); }
 });

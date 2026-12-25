@@ -36,4 +36,6 @@ test('V10 pages add team management, competition and a read-only public display'
   const shared = readFileSync('public/shared.js', 'utf8'); assert.match(shared, /labels\.workshop/); assert.match(shared, /labels\.teamCode/); assert.match(shared, /labels\.eventCode/);
   const styles = readFileSync('public/styles.css', 'utf8'); assert.doesNotMatch(styles, /#0f3d2e|#0b4534|#08291f|#c6f36b/i);
   assert.match(participant, /\{\{brand\.name\}\}/); assert.match(staff, /\{\{labels\.staffArea\}\}/); assert.match(displayHtml, /\{\{theme\.primary\}\}/);
+  for (const id of ['brand-name', 'brand-label', 'theme-settings', 'labels-json', 'copy-json', 'rule-min-teams', 'rule-max-teams', 'rule-win']) assert.match(staff, new RegExp(`id="${id}"`));
+  assert.match(staff, /data-feature="teamGrouping"/); assert.match(staff, /data-feature="competition"/); assert.match(staff, /data-feature="display"/); assert.match(staff, /data-feature="tutorial"/);
 });

@@ -48,6 +48,39 @@ test('config API updates public templates, theme CSS, public config and feature 
   assert.equal((await staff.call('/api/admin/event/config', { theme: { primary: 'not-a-color' } })).status, 400);
 });
 
+test('unified event settings updates config and resources atomically through one read model', async t => {
+  const h = await harness(t);
+  const staff = h.client(); await staff.staff();
+  const initial = await staff.call('/api/admin/state');
+  assert.deepEqual(Object.keys(initial.data.settings).sort(), ['config', 'resources']);
+  assert.equal('event' in initial.data, false);
+  assert.equal('config' in initial.data, false);
+  const resources = initial.data.settings.resources;
+  assert.equal(resources.workshops[0].label, 'Workshop 1');
+  const updated = await staff.call('/api/admin/event/settings', {
+    config: { brand: { name: 'Unified Lab' }, labels: { workshop: 'Lab' }, features: { tutorial: false } },
+    resources: { ...resources, gamePortalUrl: 'https://portal.example.test/next' },
+  });
+  assert.equal(updated.status, 200);
+  assert.equal(updated.data.settings.config.brand.name, 'Unified Lab');
+  assert.equal(updated.data.settings.config.features.tutorial, false);
+  assert.equal(updated.data.settings.resources.gamePortalUrl, 'https://portal.example.test/next');
+  assert.equal(updated.data.settings.resources.workshops[0].label, 'Lab 1');
+  const rolledBack = await staff.call('/api/admin/event/settings', {
+    config: { brand: { name: 'Should Roll Back' } },
+    resources: { ...resources, gamePortalUrl: 'javascript:alert(1)' },
+  });
+  assert.equal(rolledBack.status, 400);
+  const after = (await staff.call('/api/admin/state')).data.settings;
+  assert.equal(after.config.brand.name, 'Unified Lab');
+  assert.equal(after.config.labels.workshop, 'Lab');
+  assert.equal(after.resources.gamePortalUrl, 'https://portal.example.test/next');
+  const legacy = await staff.call('/api/admin/event', { ...resources, gamePortalUrl: 'https://portal.example.test/legacy' });
+  assert.equal(legacy.status, 200);
+  assert.equal(legacy.data.event.gamePortalUrl, 'https://portal.example.test/legacy');
+  assert.equal((await staff.call('/api/admin/event/settings', { unknown: true })).status, 400);
+});
+
 test('corrupt event config is explicit and staff can reset it through the admin API', async t => {
   const h = await harness(t);
   const staff = h.client(); await staff.staff();

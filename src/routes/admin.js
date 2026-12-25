@@ -1,9 +1,10 @@
 import { participantById, setCompletion } from '../domain/participant.js';
 import { importResourcesCsv, resourceView, resourceInventory } from '../domain/resource.js';
-import { eventView, updateEventResources } from '../domain/event.js';
+import { eventView } from '../domain/event.js';
+import { eventSettingsView, updateEventSettings } from '../domain/event-settings.js';
 import { listTeams, recentTeamAudit, moveTeamMembers, splitTeamMembers, dissolveTeam } from '../domain/team.js';
 import { advanceGroupRound, advanceKnockoutRound, competitionView, freezeRoster, generateGroups, generateKnockout, recordResult, setQualification, unfreezeRoster, voidTournament } from '../domain/competition.js';
-import { getEventConfig, publicConfig, resetEventConfig, updateEventConfig } from '../config/event-config.js';
+import { getEventConfig, resetEventConfig } from '../config/event-config.js';
 import { ConflictError } from '../domain/errors.js';
 function requireFeature(db, eventId, feature, message) {
   if (!getEventConfig(db, eventId).features[feature]) throw new ConflictError(message, 409);
@@ -13,13 +14,20 @@ export function adminState(db, eventId) {
   const resources = new Map(db.prepare('SELECT * FROM resources WHERE event_id = ? AND team_id IS NOT NULL').all(eventId).map(row => [row.team_id, resourceView(row, event)]));
   const participants = db.prepare('SELECT id FROM participants WHERE event_id = ? ORDER BY created_at, id').all(eventId)
     .map(({ id }) => { const participant = participantById(db, eventId, id); return { ...participant, resource: resources.get(participant.teamId) || null }; });
-  return { event, config: publicConfig(getEventConfig(db, eventId)), inventory: resourceInventory(db, eventId), participants, teams: listTeams(db, eventId), teamAudit: recentTeamAudit(db, eventId), competition: competitionView(db, eventId) };
+  return { settings: eventSettingsView(db, eventId), inventory: resourceInventory(db, eventId), participants, teams: listTeams(db, eventId), teamAudit: recentTeamAudit(db, eventId), competition: competitionView(db, eventId) };
 }
 export function adminRoutes({ db, eventId, sessions, request, method, pathname, body }) {
   if (!pathname.startsWith('/api/admin/')) return null;
   sessions.require(request, 'admin');
-  if (method === 'POST' && pathname === '/api/admin/event') return { status: 200, data: { event: updateEventResources(db, eventId, body) } };
-  if (method === 'POST' && pathname === '/api/admin/event/config') return { status: 200, data: { config: updateEventConfig(db, eventId, body.config && typeof body.config === 'object' ? body.config : body) } };
+  if (method === 'POST' && pathname === '/api/admin/event/settings') return { status: 200, data: { settings: updateEventSettings(db, eventId, body) } };
+  if (method === 'POST' && pathname === '/api/admin/event') {
+    const settings = updateEventSettings(db, eventId, { resources: body });
+    return { status: 200, data: { event: eventView(db, eventId), settings } };
+  }
+  if (method === 'POST' && pathname === '/api/admin/event/config') {
+    const settings = updateEventSettings(db, eventId, { config: body.config && typeof body.config === 'object' ? body.config : body });
+    return { status: 200, data: { config: settings.config } };
+  }
   if (method === 'POST' && pathname === '/api/admin/event/config/reset') return { status: 200, data: { config: resetEventConfig(db, eventId) } };
   if (method === 'GET' && pathname === '/api/admin/state') return { status: 200, data: adminState(db, eventId) };
   if (method === 'POST' && pathname === '/api/admin/resources/import') return { status: 200, data: importResourcesCsv(db, eventId, body.csv) };
