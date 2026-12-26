@@ -1,16 +1,12 @@
 import { test, expect } from '@playwright/test';
 import { writeFile } from 'node:fs/promises';
-import { openDatabase } from '../../src/db/sqlite.js';
+import { resetDatabase } from './database.js';
 
 const header = 'workshop_url,team_code';
 function csv(base, count = 2, longCode = false) {
   return [header, ...Array.from({ length: count }, (_, i) => `${base}/2026-autumn-events/demo/workshop,${longCode ? 'TEAM-' + 'ABCDEFG123456789'.repeat(6) : `TEAM-0${i + 1}`}`)].join('\n');
 }
-test.beforeEach(() => {
-  // Only the dedicated E2E database is reset. No application reset endpoint exists.
-  const db = openDatabase('.local-data/minimal-e2e-v3.db');
-  db.exec("BEGIN IMMEDIATE; DELETE FROM audit_log; DELETE FROM matches; DELETE FROM tournament_group_teams; DELETE FROM tournament_groups; DELETE FROM tournaments; DELETE FROM competition_teams; DELETE FROM competitions; DELETE FROM resources; DELETE FROM participants; DELETE FROM teams; DELETE FROM workshops WHERE position > 1; UPDATE workshops SET url = '', code = ''; UPDATE events SET game_portal_url = '', tutorial_url = '', config_json = '{}', name = 'Agentic Football', next_team_seq = 1; COMMIT"); db.close();
-});
+test.beforeEach(() => { resetDatabase(); });
 async function staffLogin(page) {
   await page.goto('/admin'); await page.getByLabel('密码', { exact: true }).fill('admin-password');
   await page.getByRole('button', { name: '进入后台', exact: true }).click();

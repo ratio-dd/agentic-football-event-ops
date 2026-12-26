@@ -1,8 +1,8 @@
 # Contributing to AFC Workbench
 
-感谢你参与 AFC Workbench。当前代码是 MVP：参与者用邮箱领取一份 Workshop 与 Player Portal 资源，工作人员导入资源、按邮箱查找并确认完成。
+感谢你参与 AFC Workbench。当前代码已实现：参与者用邮箱领取 Workshop 与 Player Portal 资源；工作人员导入资源、按邮箱查找并确认完成、管理队伍；参赛确认、小组赛、积分、淘汰赛；公开只读大屏；以及活动品牌、术语、文案、主题色、功能开关与比赛规则配置。
 
-贡献必须明确是在修复或完善当前行为，还是在讨论 roadmap；不要把规划中的组队、赛事、大屏等能力写成已经实现。
+贡献必须明确是在修复或完善当前行为，还是在讨论 roadmap；不要把尚未实现的规划能力写成已经实现。当前能力与配置默认值以 `README.md`、`src/config/event-config.js` 和 `CONTEXT.md` 为准。
 
 ## 本地设置
 
@@ -26,7 +26,7 @@ npm run demo
 
 ## 验证改动
 
-提交前运行与改动相称的检查：
+新检出先运行 `npm ci`。提交前完整运行：
 
 ```bash
 npm run lint
@@ -34,7 +34,7 @@ npm test
 npm run test:e2e
 ```
 
-`npm test` 覆盖领域逻辑、HTTP 接口、权限、并发领取、CSV 导入和重启恢复；`npm run test:e2e` 使用真实前后端覆盖桌面和窄屏页面。自动测试通过不等于真实生产环境、Cognito 真实邮件或外部平台流程已经验证；未运行的检查请注明 `NOT RUN` 和原因。
+三条检查全绿前不得报告 PR 可合并；未运行的检查必须注明 `NOT RUN` 和原因。`npm test` 覆盖领域逻辑、HTTP 接口、权限、并发领取、CSV 导入、配置与重启恢复；`npm run test:e2e` 使用真实前后端覆盖桌面和窄屏页面，并使用每次运行独立的临时 SQLite 数据库。自动测试通过不等于真实生产环境、Cognito 真实邮件或外部平台流程已经验证。
 
 ## Pull Request 范围
 
