@@ -28,6 +28,24 @@ test('competition plan rejects configurations that would create empty or one-tea
   assert.throws(() => competitionPlan(rules, 1), /参赛队伍须为/);
 });
 
+test('enumerated team counts and rule combinations always yield a valid or explicitly rejected plan', () => {
+  const base = defaultEventConfig().competition;
+  for (const maxTeamsPerGroup of [2, 3, 4, 8]) {
+    for (const qualifiersPerGroup of [1, 2, 4, 8]) {
+      if (qualifiersPerGroup > maxTeamsPerGroup) continue;
+      const rules = { ...base, minTeams: 2, maxTeams: 32, maxTeamsPerGroup, qualifiersPerGroup };
+      for (let teamCount = 2; teamCount <= 16; teamCount += 1) {
+        let plan;
+        try { plan = competitionPlan(rules, teamCount); } catch { continue; }
+        assert.equal(plan.qualifiersPerGroup, qualifiersPerGroup);
+        assert.ok(plan.minGroupSize >= Math.max(2, qualifiersPerGroup));
+        assert.ok(plan.maxGroupSize <= maxTeamsPerGroup);
+        assert.ok(plan.totalQualifiers >= 2 && (plan.totalQualifiers & (plan.totalQualifiers - 1)) === 0);
+      }
+    }
+  }
+});
+
 test('knockout seeding is explicit, deterministic and pairs top seeds against bottom seeds', () => {
   assert.deepEqual(knockoutFirstRound(['A1', 'A2', 'B1', 'B2']), [['A1', 'B2'], ['A2', 'B1']]);
   assert.deepEqual(knockoutFirstRound(['A1', 'A2', 'B1', 'B2', 'C1', 'C2', 'D1', 'D2']), [

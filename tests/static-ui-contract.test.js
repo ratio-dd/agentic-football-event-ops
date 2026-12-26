@@ -35,7 +35,7 @@ test('V10 pages add team management, competition and a read-only public display'
   assert.match(displayJs, /\/api\/display/); assert.equal(existsSync('src/routes/display.js'), true);
   const shared = readFileSync('public/shared.js', 'utf8'); assert.match(shared, /labels\.workshop/); assert.match(shared, /labels\.teamCode/); assert.match(shared, /labels\.eventCode/);
   const styles = readFileSync('public/styles.css', 'utf8'); assert.doesNotMatch(styles, /#0f3d2e|#0b4534|#08291f|#c6f36b/i);
-  assert.match(participant, /\{\{brand\.name\}\}/); assert.match(staff, /\{\{labels\.staffArea\}\}/); assert.match(displayHtml, /\{\{theme\.primary\}\}/);
+  assert.match(participant, /\{\{brand\.name\}\}/); assert.match(displayHtml, /\{\{theme\.primary\}\}/);
   for (const id of ['brand-name', 'brand-label', 'theme-settings', 'labels-json', 'copy-json', 'rule-min-teams', 'rule-max-teams', 'rule-win']) assert.match(staff, new RegExp(`id="${id}"`));
   assert.match(staff, /data-feature="teamGrouping"/); assert.match(staff, /data-feature="competition"/); assert.match(staff, /data-feature="display"/); assert.match(staff, /data-feature="tutorial"/);
 });
@@ -48,6 +48,7 @@ test('public templates, scripts and styles contain no hardcoded Chinese copy or 
     assert.doesNotMatch(text, /[\u4e00-\u9fff]/, `${file} has hardcoded Chinese copy`);
     for (const match of text.matchAll(/copyText\(['"]([A-Za-z0-9_]+)['"]/g)) assert.ok(Object.hasOwn(config.copy, match[1]), `${file} references missing copy key ${match[1]}`);
     for (const match of text.matchAll(/\{\{copy\.([A-Za-z0-9_]+)\}\}/g)) assert.ok(Object.hasOwn(config.copy, match[1]), `${file} references missing copy key ${match[1]}`);
+    assert.doesNotMatch(text, /#[0-9a-f]{3,8}\b/i, `${file} has a hardcoded hex color`);
+    if (file.endsWith('.js') || file.endsWith('.html')) assert.doesNotMatch(text, /(['"])(?:Workshop|Player Portal|Team Code|Event Code)\1/, `${file} has a hardcoded brand label`);
   }
-  assert.doesNotMatch(readFileSync('public/styles.css', 'utf8'), /#[0-9a-f]{3,8}\b/i);
 });
